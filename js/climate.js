@@ -36,6 +36,8 @@ function climExpand(C){
         e.monthly=[];
         for(var i=0;i<12;i++){var m={month:CLIM_MONTHS[i]};for(var k=0;k<nm;k++)m[C.mcols[k]]=v[i*nm+k];e.monthly.push(m);}
       }
+      // dpx: dew point on each month's warmest day, then at an average day's high (ERA5-based)
+      else if(c==="dpx"){if(v&&e.monthly)for(var i2=0;i2<12;i2++){e.monthly[i2].dpHot=v[i2];e.monthly[i2].dpHi=v[12+i2];}}
       else e[c]=v;
     }
     return e;
@@ -86,6 +88,7 @@ function findClimEntry(lat,lon,elev,maxKm,adjust){
         var c={};for(var f in m)c[f]=m[f];
         ["T","tmin","tmaxMax","tminMin"].forEach(function(f){if(c[f]!=null)c[f]=r1(c[f]+sh);});
         if(c.dp!=null)c.dp=r1(Math.min(c.dp+shd,c.tmin!=null?c.tmin+2:Infinity));
+        ["dpHot","dpHi"].forEach(function(f){if(c[f]!=null)c[f]=r1(c[f]+shd);});
         return c;
       });
       out._adj=true;
@@ -366,11 +369,11 @@ function renderClimCompare(){
     {t:"Average low",f:function(m){return dT(m.tmin);},u:"\u00B0",agg:"min"},
     {t:"Dew point",f:function(m){return dT(m.dp);},u:"\u00B0",agg:"max"},
     {t:"Rainfall (mm)",f:function(m){return m.rain;},u:" mm",bars:true,zero:true,agg:"sum"},
-    {t:"Comfort score",f:function(m){return m.T==null||m.dp==null?null:calc(m.T,m.dp,0).score;},u:"",zero:true,max:100,agg:"best"}
+    {t:"Comfort score",f:function(m,e){return m.T==null||m.dp==null?null:climHighScore(m,e.wind||0);},u:"",zero:true,max:100,agg:"best"}
   ];
   var sn=0;for(i=0;i<12;i++)sn+=(mA[i].snow||0)+(mB[i].snow||0);
   if(sn>=1)defs.push({t:"Snowfall (cm)",f:function(m){return m.snow||0;},u:" cm",bars:true,zero:true,agg:"sum"});
-  _cmpCharts=defs.map(function(d){return{d:d,a:mA.map(d.f),b:mB.map(d.f),mb:mB.map(function(m){return m.month;})};});
+  _cmpCharts=defs.map(function(d){return{d:d,a:mA.map(function(m){return d.f(m,A);}),b:mB.map(function(m){return d.f(m,B);}),mb:mB.map(function(m){return m.month;})};});
   html+="<div class='cmp-charts'>"+_cmpCharts.map(cmpChartSvg).join("")+"</div>";
   // Summary table (each place's own calendar months)
   function ext(e,k,hiWant){var b=null,bi=-1;e.monthly.forEach(function(x,j){var v=x[k];if(v==null)return;if(b==null||(hiWant?v>b:v<b)){b=v;bi=j;}});return b==null?"\u2014":climT(b)+"&deg; ("+CLIM_MONTHS[bi]+")";}
@@ -451,11 +454,11 @@ function showClimCard(lat,lon,elev){
   var fromNote=climFromNote(entry);
   lbl.innerHTML="<div>"+entry.name+(entry.ter?", "+entry.ter:"")+" · "+entry.elev+"m"+kopHtml+"</div>"+kop2Html
     +(fromNote?"<div style='font-size:11px;font-weight:700;color:var(--text-sec);margin-top:4px'>\uD83D\uDCCD "+fromNote+"</div>":"");
-  window._climMonthly=entry.monthly;
+  window._climMonthly=entry.monthly;window._climWind=entry.wind||0;
   var chartHtml="",monthHtml="";
   for(var i=0;i<entry.monthly.length;i++){
     var m=entry.monthly[i];
-    var sc=calc(m.T,m.dp,0).score,col=climScoreCol(sc);
+    var sc=climHighScore(m,entry.wind||0),col=climScoreCol(sc);
     chartHtml+="<div class='clim-bar-col' onclick='showClimMonthPop("+i+")'><span class='clim-bar-num'>"+sc+"</span><div class='clim-bar' style='height:calc(var(--clim-bar-h) * "+(sc/100).toFixed(2)+");background:"+col+";opacity:0.85'></div></div>";
     monthHtml+="<div class='clim-month-lbl' style='cursor:pointer' onclick='showClimMonthPop("+i+")'>"+m.month+"</div>";
   }
@@ -465,7 +468,7 @@ function showClimCard(lat,lon,elev){
   var tbodyHtml="";
   for(var i=0;i<entry.monthly.length;i++){
     var m=entry.monthly[i];
-    var col=climScoreCol(calc(m.T,m.dp,0).score);
+    var col=climScoreCol(climHighScore(m,entry.wind||0));
     tbodyHtml+="<tr style='border-left:3px solid "+col+"'>"
       +"<td style='font-weight:800;color:"+col+"'>"+m.month+"</td>"
       +"<td>"+climT(m.T)+"&deg;</td>"
@@ -1700,23 +1703,30 @@ function toggleClimNotes(){
     if(window._climNotesKey===key)body.textContent="The notes couldn\u2019t load \u2014 check your connection and try again.";
   });
 }
+// Comfort score for a month's average high: dew point at the time of the high where the
+// place has one (ERA5-based), otherwise the month's average; the place's average wind.
+function climHighScore(m,wind){return calc(m.T,Math.min(m.dpHi!=null?m.dpHi:m.dp,m.T),wind).score;}
 function showClimMonthPop(i){
   if(!window._climMonthly)return;
-  var m=window._climMonthly[i];
+  var m=window._climMonthly[i],w=window._climWind||0,hasHot=m.dpHot!=null;
   var fN=function(v,d){return(v!==null&&v!==undefined&&!isNaN(v))?Number(v).toFixed(d):"—";};
-  function sc(v,dp){if(v===null||v===undefined||isNaN(v))return null;return calc(v,dp,0).score;}
+  // dew point can't be above the air temperature, so it's capped at the row's temperature
+  function sc(v,dp,wind){if(v===null||v===undefined||isNaN(v))return null;return calc(v,Math.min(dp,v),wind).score;}
   function chip(s){if(s===null)return "<span style='color:var(--text-muted)'>—</span>";var c=climScoreCol(s);return "<span style='display:inline-block;padding:1px 7px;border-radius:12px;font-size:11px;font-weight:800;background:"+c.replace(",1)",",.15)")+"22;color:"+c+"'>"+s+"</span>";}
   var body="<table style='width:100%;border-collapse:collapse'>"
-    +"<tr><td style='color:var(--text-muted);font-size:12px;padding:5px 0'>Warmest day avg</td><td style='text-align:right;font-weight:800;font-size:13px'>"+climT(m.tmaxMax)+"°</td><td style='text-align:right;padding-left:8px'>"+chip(sc(m.tmaxMax,m.dp))+"</td></tr>"
-    +"<tr><td style='color:var(--text);font-size:12px;padding:5px 0'>Average high</td><td style='text-align:right;font-weight:800;font-size:13px'>"+climT(m.T)+"°</td><td style='text-align:right;padding-left:8px'>"+chip(sc(m.T,m.dp))+"</td></tr>"
-    +"<tr><td style='color:var(--text);font-size:12px;padding:5px 0'>Average low</td><td style='text-align:right;font-weight:800;font-size:13px'>"+climT(m.tmin)+"°</td><td style='text-align:right;padding-left:8px'>"+chip(sc(m.tmin,m.dp))+"</td></tr>"
-    +"<tr><td style='color:var(--text-muted);font-size:12px;padding:5px 0'>Coldest night avg</td><td style='text-align:right;font-weight:800;font-size:13px'>"+climT(m.tminMin)+"°</td><td style='text-align:right;padding-left:8px'>"+chip(sc(m.tminMin,m.dp))+"</td></tr>"
+    +"<tr><td style='color:var(--text-muted);font-size:12px;padding:5px 0'>Warmest day avg</td><td style='text-align:right;font-weight:800;font-size:13px'>"+climT(m.tmaxMax)+"°</td><td style='text-align:right;padding-left:8px'>"+chip(sc(m.tmaxMax,hasHot?m.dpHot:m.dp,w))+"</td></tr>"
+    +"<tr><td style='color:var(--text);font-size:12px;padding:5px 0'>Average high</td><td style='text-align:right;font-weight:800;font-size:13px'>"+climT(m.T)+"°</td><td style='text-align:right;padding-left:8px'>"+chip(climHighScore(m,w))+"</td></tr>"
+    +"<tr><td style='color:var(--text);font-size:12px;padding:5px 0'>Average low</td><td style='text-align:right;font-weight:800;font-size:13px'>"+climT(m.tmin)+"°</td><td style='text-align:right;padding-left:8px'>"+chip(sc(m.tmin,m.dp,w))+"</td></tr>"
+    +"<tr><td style='color:var(--text-muted);font-size:12px;padding:5px 0'>Coldest night avg</td><td style='text-align:right;font-weight:800;font-size:13px'>"+climT(m.tminMin)+"°</td><td style='text-align:right;padding-left:8px'>"+chip(sc(m.tminMin,m.dp,0))+"</td></tr>"
     +"<tr><td colspan='3' style='padding:3px 0'><div style='height:1px;background:var(--divider)'></div></td></tr>"
     +"<tr><td style='color:var(--text-muted);font-size:12px;padding:5px 0'>Avg dew point</td><td style='text-align:right;font-weight:800;font-size:13px' colspan='2'>"+climT(m.dp)+"°</td></tr>"
+    +(hasHot?"<tr><td style='color:var(--text-muted);font-size:12px;padding:5px 0'>Dew point, warmest day</td><td style='text-align:right;font-weight:800;font-size:13px' colspan='2'>"+climT(m.dpHot)+"°</td></tr>":"")
+    +(window._climWind?"<tr><td style='color:var(--text-muted);font-size:12px;padding:5px 0'>Avg wind (yearly)</td><td style='text-align:right;font-weight:800;font-size:13px' colspan='2'>"+Math.round(w)+" km/h</td></tr>":"")
     +"<tr><td style='color:var(--text-muted);font-size:12px;padding:5px 0'>Rainfall</td><td style='text-align:right;font-weight:800;font-size:13px' colspan='2'>"+fN(m.rain,0)+" mm</td></tr>"
     +(m.snow>0.05?"<tr><td style='color:var(--text-muted);font-size:12px;padding:5px 0'>Snowfall</td><td style='text-align:right;font-weight:800;font-size:13px' colspan='2'>"+fN(m.snow,1)+" cm</td></tr>":"")
     +"</table>"
-    +"<div style='font-size:10px;color:var(--text-muted);margin-top:10px;line-height:1.5'>Comfort scores at avg dew point, calm wind. Warmest/coldest are the avg of each year\u2019s single extreme day.</div>";
+    +"<div style='font-size:10px;color:var(--text-muted);margin-top:10px;line-height:1.5'>Warmest/coldest are the avg of each year\u2019s single extreme day. Scores use the place\u2019s yearly average wind, except the coldest night, which is scored calm (the coldest nights are usually still). "
+    +(hasHot?"The warmest day is scored at its own dew point, from ERA5 reanalysis (1991\u20132020); the average high at the dew point at the time of the high. Nights use the average dew point.":"Dew points are the month\u2019s average; hot days are often drier than that, so the warmest-day score may be a little low.")+"</div>";
   document.getElementById("pop-ttl").textContent=m.month;
   document.getElementById("pop-body").innerHTML=body;
   document.getElementById("pop-ov").classList.add("open");
