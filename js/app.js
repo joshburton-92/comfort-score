@@ -56,6 +56,79 @@ function calcManual(){
 }
 function toggleAdv(){document.getElementById("adv-tog").classList.toggle("open");document.getElementById("s-panel").classList.toggle("open");}
 function togglePref(){document.getElementById("pref-tog").classList.toggle("open");document.getElementById("pref-panel").classList.toggle("open");}
+// ── Settings sheet ─────────────────────────────────────────────────────────
+// The cog in the top bar opens Settings: units, theme, Preferences and the advanced calibration.
+// Esc, the ✕ or a tap outside closes it, and focus goes back to the cog.
+var _setFrom=null;
+function openSettings(){
+  dismissSetHint();
+  _setFrom=document.activeElement;
+  document.getElementById("set-ov").classList.add("open");
+  document.getElementById("set-body").scrollTop=0;
+  var x=document.getElementById("set-x");if(x)x.focus({preventScroll:true});
+}
+function closeSettings(){
+  var ov=document.getElementById("set-ov");
+  if(!ov||!ov.classList.contains("open"))return;
+  ov.classList.remove("open");
+  if(_setFrom&&_setFrom.focus)_setFrom.focus({preventScroll:true});
+  _setFrom=null;
+}
+document.addEventListener("keydown",function(e){
+  if(e.key!=="Escape")return;
+  if(document.getElementById("pop-ov").classList.contains("open"))closePop();   // an info popup over Settings closes first
+  else closeSettings();
+});
+// One-off bubble pointing at the cog. Got it, a tap anywhere else, or opening Settings dismisses it for good.
+function initSetHint(){
+  try{if(localStorage.getItem("comfort_set_hint"))return;}catch(e){return;}
+  var h=document.getElementById("set-hint");if(!h)return;
+  h.style.display="block";
+  document.getElementById("set-btn").classList.add("hinted");
+  setTimeout(function(){document.addEventListener("pointerdown",setHintAway,true);},0);
+}
+function setHintAway(e){
+  var h=document.getElementById("set-hint");
+  if(h&&h.contains(e.target))return;   // its own Got it button handles itself
+  dismissSetHint();
+}
+function dismissSetHint(){
+  var h=document.getElementById("set-hint");
+  if(h)h.style.display="none";
+  var b=document.getElementById("set-btn");if(b)b.classList.remove("hinted");
+  document.removeEventListener("pointerdown",setHintAway,true);
+  try{localStorage.setItem("comfort_set_hint","1");}catch(e){}
+}
+// ── Back up and restore ────────────────────────────────────────────────────
+// Everything is kept on this device only, and a phone can clear a site's storage. A backup
+// code holds every setting (not saved forecasts or other caches) as one line of text, to keep
+// in Notes, restore after a reset or copy to another device.
+var BACKUP_SKIP=/^(fc_store|gdacs|comfort_set_hint$)/;
+function backupCode(){
+  var o={};
+  for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(!BACKUP_SKIP.test(k))o[k]=localStorage.getItem(k);}
+  return"CS1:"+btoa(unescape(encodeURIComponent(JSON.stringify({t:Date.now(),d:o}))));
+}
+function backupCopy(){
+  var code=backupCode();
+  if(navigator.share){navigator.share({title:"Comfort Score settings backup",text:code}).catch(function(){});return;}
+  if(navigator.clipboard)navigator.clipboard.writeText(code).then(function(){showToast("Backup code copied");},function(){backupShow(code);});
+  else backupShow(code);
+}
+function backupShow(code){var t=document.getElementById("bk-text");document.getElementById("bk-restore").style.display="block";t.value=code;t.select();showToast("Copy the code from the box");}
+function backupOpen(){var r=document.getElementById("bk-restore"),t=document.getElementById("bk-text");r.style.display=r.style.display==="block"?"none":"block";if(r.style.display==="block"){t.value="";t.focus();}}
+function backupRestore(){
+  var raw=(document.getElementById("bk-text").value||"").replace(/\s+/g,""),o=null;
+  try{if(raw.indexOf("CS1:")===0)o=JSON.parse(decodeURIComponent(escape(atob(raw.slice(4)))));}catch(e){}
+  if(!o||!o.d||typeof o.d!=="object"){showToast("That isn’t a Comfort Score backup code");return;}
+  var when=o.t?new Date(o.t).toLocaleString("en-AU",{day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit"}):"an earlier date";
+  if(!confirm("Replace this device’s settings with the backup from "+when+"?"))return;
+  try{for(var k in o.d)if(typeof o.d[k]==="string"&&!BACKUP_SKIP.test(k))localStorage.setItem(k,o.d[k]);}
+  catch(e){showToast("Couldn’t restore — storage is full or blocked");return;}
+  location.reload();
+}
+// Ask the browser to keep this site's storage rather than clear it to free space
+try{if(navigator.storage&&navigator.storage.persisted)navigator.storage.persisted().then(function(p){if(!p&&navigator.storage.persist)navigator.storage.persist();}).catch(function(){});}catch(e){}
 // ── Views: Forecast / Climate ──────────────────────────────────────────────
 // One page with three views. Climate adds #climate to the address and Learn adds #learn (or
 // #learn/<lesson>), so each can be linked to and Back steps between them. Each view keeps its own
@@ -630,7 +703,7 @@ function fetchForecastOnly(lat,lon){
 function showStatusWU(msg){var el=document.getElementById("wu-status");el.textContent=msg;el.style.display=msg?"":"none";}
 
 // ── Stars ──────────────────────────────────────────────────────────────────
-function loadStars(){return JSON.parse(localStorage.getItem("comfort_stars")||"[]");}
+function loadStars(){try{var s=JSON.parse(localStorage.getItem("comfort_stars")||"[]");return Array.isArray(s)?s:[];}catch(e){return[];}}
 function saveStars(s){localStorage.setItem("comfort_stars",JSON.stringify(s));}
 function openStars(){document.getElementById("star-save-row").style.display="none";renderStarsList();document.getElementById("stars-ov").classList.add("open");}
 function closeStars(){document.getElementById("stars-ov").classList.remove("open");}

@@ -230,7 +230,7 @@ function wxFromCode(code){
 
 // ── Forecast slot wx tint + emoji ─────────────────────────────────────────
 function wxStyle(code,isNight){
-  var dark=window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches;
+  var dark=isDarkTheme();
   if(code===null||code===undefined)return{bg:'',emoji:''};
   if(code<=1)  return isNight?{bg:dark?'rgba(20,40,100,0.35)':'rgba(20,40,120,0.18)',emoji:'🌙'}:{bg:dark?'rgba(255,210,80,0.13)':'rgba(255,200,40,0.18)',emoji:'☀️'};
   if(code===2) return isNight?{bg:dark?'rgba(20,40,100,0.35)':'rgba(20,40,120,0.18)',emoji:'🌙'}:{bg:dark?'rgba(180,200,220,0.10)':'rgba(160,185,210,0.14)',emoji:'⛅'};
@@ -300,6 +300,7 @@ function gustPill(g){
 // ── Onboarding ─────────────────────────────────────────────────────────────
 function initOnboard(){if(!localStorage.getItem("comfort_onboarded"))document.getElementById("onboard-card").style.display="block";}
 function dismissOnboard(){document.getElementById("onboard-card").style.display="none";localStorage.setItem("comfort_onboarded","1");}
+function replayOnboard(){closeSettings();setView("forecast");document.getElementById("onboard-card").style.display="block";pageScrollTo(0,true);}
 function initLivFeature(){if(!localStorage.getItem("comfort_liv_feature_v1"))document.getElementById("liv-feature-card").style.display="block";}
 function dismissLivFeature(){document.getElementById("liv-feature-card").style.display="none";localStorage.setItem("comfort_liv_feature_v1","1");}
 
@@ -313,6 +314,8 @@ function setUnit(unit){
   useFahrenheit=(unit==="F");localStorage.setItem("comfort_unit",unit);
   document.getElementById("btn-c").classList.toggle("active",!useFahrenheit);
   document.getElementById("btn-f").classList.toggle("active",useFahrenheit);
+  document.getElementById("btn-c").setAttribute("aria-pressed",useFahrenheit?"false":"true");
+  document.getElementById("btn-f").setAttribute("aria-pressed",useFahrenheit?"true":"false");
   document.getElementById("unit-temp").textContent=unitSym();
   document.getElementById("unit-dp").textContent=unitSym();
   if(window._LW)renderChips(window._LW.temp,window._LW.effDP,window._LW.rh,window._LW.wind);
@@ -328,9 +331,66 @@ function initUnit(){
   useFahrenheit=(unit==="F");
   document.getElementById("btn-c").classList.toggle("active",!useFahrenheit);
   document.getElementById("btn-f").classList.toggle("active",useFahrenheit);
+  document.getElementById("btn-c").setAttribute("aria-pressed",useFahrenheit?"false":"true");
+  document.getElementById("btn-f").setAttribute("aria-pressed",useFahrenheit?"true":"false");
   document.getElementById("unit-temp").textContent=unitSym();
   document.getElementById("unit-dp").textContent=unitSym();
 }
+// ── Theme ──────────────────────────────────────────────────────────────────
+// Auto follows the device; Light or Dark override it. app.css keeps its dark colours in
+// @media(prefers-color-scheme:dark) blocks, so rather than repeat them, a chosen theme switches
+// those blocks on ("all") or off ("not all"). Auto puts each block's own condition back.
+var THEME="auto",_themeRules=null;
+function isDarkTheme(){
+  if(THEME==="dark")return true;
+  if(THEME==="light")return false;
+  return !!(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);
+}
+function themeRules(){
+  if(_themeRules)return _themeRules;
+  _themeRules=[];
+  var walk=function(rules){
+    for(var i=0;i<rules.length;i++){
+      var r=rules[i];
+      if(r.media&&/prefers-color-scheme/.test(r.media.mediaText))_themeRules.push({r:r,orig:r.media.mediaText,dark:/prefers-color-scheme\s*:\s*dark/.test(r.media.mediaText)});
+      if(r.cssRules)walk(r.cssRules);
+    }
+  };
+  for(var i=0;i<document.styleSheets.length;i++){
+    try{walk(document.styleSheets[i].cssRules);}catch(e){}   // other sites' stylesheets (Leaflet) can't be read; they have no dark blocks
+  }
+  return _themeRules;
+}
+function applyTheme(){
+  themeRules().forEach(function(x){
+    x.r.media.mediaText=THEME==="auto"?x.orig:((THEME==="dark")===x.dark?"all":"not all");
+  });
+  document.documentElement.style.colorScheme=THEME==="auto"?"":THEME;
+  // Phone status bar colour
+  var metas=document.querySelectorAll("meta[name=theme-color]");
+  for(var i=0;i<metas.length;i++){
+    var m=metas[i];
+    if(m.dataset.media==null)m.dataset.media=m.getAttribute("media")||"";
+    if(THEME==="auto")m.setAttribute("media",m.dataset.media);
+    else m.setAttribute("media",/dark/.test(m.dataset.media)===(THEME==="dark")?"all":"not all");
+  }
+  ["auto","light","dark"].forEach(function(t){
+    var b=document.getElementById("th-"+t);
+    if(b){b.classList.toggle("active",t===THEME);b.setAttribute("aria-pressed",t===THEME?"true":"false");}
+  });
+}
+function setTheme(t){
+  THEME=t==="light"||t==="dark"?t:"auto";
+  try{localStorage.setItem("comfort_theme",THEME);}catch(e){}
+  applyTheme();
+  reRenderAll();   // forecast tiles pick their tint colours in code
+}
+function initTheme(){
+  try{THEME=localStorage.getItem("comfort_theme")||"auto";}catch(e){}
+  if(THEME!=="light"&&THEME!=="dark")THEME="auto";
+  applyTheme();
+}
+initTheme();   // as early as possible, so a chosen theme doesn't flash the other one first
 function moonPhase(){
   // Calculates moon age in days and returns emoji + name
   var known=new Date(Date.UTC(2000,0,6,18,14,0)); // known new moon
@@ -529,7 +589,7 @@ function showHowItWorks(){
     +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Tropical cyclones 🌀</div>"
     +"<div style='margin-bottom:12px'>Current tropical cyclones (hurricanes and typhoons) come from GDACS, the United Nations and European Commission’s Global Disaster Alert and Coordination System. When a cyclone’s centre is within 1,000 km and this place lies inside its modelled wind zone (60, 90 or 120 km/h along its track), the alert strip shows the cyclone and the winds possible; otherwise a quiet note shows it nearby. GDACS’s Green, Orange and Red alerts rate the cyclone’s overall humanitarian impact, not the conditions at this place. The wind zone can include where the storm has already been, so always check the official forecast track and warnings.</div>"
     +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Rain 🌧️</div>"
-    +"<div style='margin-bottom:12px'>Optional and off by default — switch it on with “Rain lowers my score” in Preferences. Rain counts from 0.2 mm in an hour, taking off about 2 points for a light shower, 7 for steady rain (1 mm) and 15 for heavy rain (4 mm or more). Below the temperature where you start to feel cold it counts for more, and wind adds to it, up to 38 points in cold, windy rain; warm rain above your heat threshold counts half. Forecast scores use each hour’s forecast rainfall. The climate averages in Climate Explorer are scored dry.</div>"
+    +"<div style='margin-bottom:12px'>Optional and off by default — switch it on with “Rain lowers my score” in Settings \u2699\uFE0F, under Preferences. Rain counts from 0.2 mm in an hour, taking off about 2 points for a light shower, 7 for steady rain (1 mm) and 15 for heavy rain (4 mm or more). Below the temperature where you start to feel cold it counts for more, and wind adds to it, up to 38 points in cold, windy rain; warm rain above your heat threshold counts half. Forecast scores use each hour’s forecast rainfall. The climate averages in Climate Explorer are scored dry.</div>"
     +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Clothing recommendation</div>"
     +"<div style='margin-bottom:12px'>Layers are calculated from your comfort floor and ceiling, adjusted for wind chill. The outer layer accounts for rain and wind independently — a rain jacket replaces rather than adds to the insulating layer recommendation.</div>"
     +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Will washing dry?</div>"
@@ -562,7 +622,7 @@ function showHowItWorks(){
   document.getElementById("pop-ov").classList.add("open");
 }
 function buildSettings(){
-  var saved=JSON.parse(localStorage.getItem("comfort_settings")||"{}"),html="";
+  var saved={},html="";try{saved=JSON.parse(localStorage.getItem("comfort_settings")||"{}")||{};}catch(e){}
   for(var i=0;i<SETTINGS.length;i++){var s=SETTINGS[i];if(s.grp){html+="<div class='sgrp-title'>"+s.grp+"</div>";continue;}var v=(saved[s.id]!==undefined)?saved[s.id]:s.val;html+="<div class='sitem'><div class='sitem-hdr'><label for='"+s.id+"'>"+s.label+"</label><div class='ibtn' onclick='showPop(SETTINGS["+i+"].title,SETTINGS["+i+"].info)'>i</div></div><input type='number' id='"+s.id+"' value='"+v+"' step='"+s.step+"' onchange='onAdvChange()'/></div>";}
   document.getElementById("sgrid").innerHTML=html;
   document.getElementById("wu-api-key").value=localStorage.getItem("wu_api_key")||"";

@@ -17,13 +17,13 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
-<link rel="stylesheet" href="app.css?v=9"/>
+<link rel="stylesheet" href="app.css?v=10"/>
 </head>
 <body class="view-forecast">
 <div class="app">
   <div class="onboard-card" id="onboard-card" style="display:none">
     <div class="onboard-title">Welcome to Comfort Score</div>
-    <div class="onboard-body">Your current weather conditions — temperature, humidity, and wind — combined into a single score from 0 to 100. Adjust the preference sliders to match your personal comfort.</div>
+    <div class="onboard-body">Your current weather conditions — temperature, humidity, and wind — combined into a single score from 0 to 100. Tap Settings &#9881;&#65039; at the top right to set your preferences to match your personal comfort.</div>
     <div class="onboard-bands"><span class="ob ob-vp">Very poor</span><span class="ob ob-po">Poor</span><span class="ob ob-mo">Moderate</span><span class="ob ob-go">Good</span><span class="ob ob-ex">Excellent</span></div>
     <button class="onboard-close" onclick="dismissOnboard()">Got it</button>
   </div>
@@ -43,10 +43,13 @@
     <div class="tb-title">&#127780;&#65039; Comfort Score</div>
     <div class="tb-group tb-right">
       <button class="tb-btn" id="manual-btn" onclick="toggleManual()" title="Manual input" aria-label="Manual input"><svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 20h4L19 9l-4-4L4 16v4z'/><path d='M13.5 6.5l4 4'/></svg></button>
-      <div class="unit-toggle">
-        <div class="unit-btn active" id="btn-c" onclick="setUnit('C')">&#176;C</div>
-        <div class="unit-btn"        id="btn-f" onclick="setUnit('F')">&#176;F</div>
-      </div>
+      <button class="tb-btn" id="set-btn" onclick="openSettings()" title="Settings" aria-label="Settings" aria-haspopup="dialog"><svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='3'/><path d='M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z'/></svg></button>
+    </div>
+    <!-- One-off pointer to the new Settings cog. Dismissed by Got it, by tapping anywhere else, or by opening Settings. -->
+    <div class="set-hint" id="set-hint" role="status" style="display:none">
+      <div class="set-hint-t">&#9881;&#65039; Preferences have moved here</div>
+      <div class="set-hint-b">Your comfort and liveability preferences, units and the new light and dark themes are all in Settings.</div>
+      <button class="set-hint-ok" onclick="dismissSetHint()">Got it</button>
     </div>
   </div>
   <!-- Forecast / Climate / Learn: three views of one page. #climate or #learn in the address opens that view, and Back switches back. -->
@@ -201,246 +204,6 @@
     </div>
   </div>
 
-  <div class="card" id="pref-card" style="margin-bottom:10px">
-    <div class="adv-tog" id="pref-tog" onclick="togglePref()">
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 2l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>Preferences</span>
-      <div class="ibtn" onclick="event.stopPropagation();showPop('How preferences work','The temperature inputs set your personal comfort thresholds — the point at which you start feeling hot or cold.\n\nThe sensitivity sliders control how much it bothers you once you cross those thresholds. Mild means the score drops gradually; Severe means it drops steeply.\n\nHumidity and wind sliders work the same way — they adjust how much those conditions affect your score.\n\nAll preferences are saved automatically.')">i</div>
-      <div style="flex:1"></div>
-      <button class="slider-lock-btn" id="slider-lock-btn" onclick="event.stopPropagation();toggleSliderLock()">&#128275; Unlocked</button>
-    </div>
-    <div class="s-panel" id="pref-panel">
-      <div class="sleep-box">
-        <div class="liv-hardfail-row" style="margin-top:0">
-          <input type="checkbox" id="pref-sleep" onchange="onSleepPref()"/>
-          <label for="pref-sleep" style="flex:1;font-size:clamp(13px,3.5vw,15px);font-weight:800;color:var(--text-head)">&#x1F319; Sleep comfort</label>
-          <div class="ibtn" onclick="showPop('Sleep comfort',SLEEP_INFO)">i</div>
-        </div>
-        <div id="sleep-opts" style="display:none">
-          <div class="temp-input-row sleep-hours">
-            <label for="sleep-from">Sleep hours</label>
-            <span class="sleep-times"><input type="text" id="sleep-from" value="9 pm" autocomplete="off" aria-label="Sleep from" onchange="onSleepPref()"/><span class="temp-input-unit">to</span><input type="text" id="sleep-to" value="7 am" autocomplete="off" aria-label="Sleep until" onchange="onSleepPref()"/></span>
-          </div>
-          <div class="temp-input-row">
-            <label for="sleep-thi">Too warm to sleep above</label>
-            <input type="number" id="sleep-thi" value="20" step="1" onchange="onSleepPref()"/>
-            <span class="temp-input-unit" id="sleep-thi-unit">&#176;C</span>
-          </div>
-          <div class="temp-input-row">
-            <label for="sleep-tlo">Too cold to sleep below</label>
-            <input type="number" id="sleep-tlo" value="12" step="1" onchange="onSleepPref()"/>
-            <span class="temp-input-unit" id="sleep-tlo-unit">&#176;C</span>
-          </div>
-        </div>
-      </div>
-      <div class="temp-input-row" style="margin-top:10px">
-        <label>I feel hot above</label>
-        <input type="number" id="pref-thi" value="28" step="1" onchange="onTempPref()"/>
-        <span class="temp-input-unit" id="pref-thi-unit">&#176;C</span>
-      </div>
-      <div class="slider-row">
-        <div class="slider-lbl-row"><span class="slider-name">Heat sensitivity</span><span class="slider-val" id="heat-val">Moderate</span></div>
-        <input type="range" id="sl-heat" min="0" max="100" value="50" oninput="onSlider('heat')"/>
-        <div class="slider-ends"><span class="slider-end">Mild</span><span class="slider-end">Severe</span></div>
-      </div>
-      <div class="temp-input-row" style="margin-top:10px">
-        <label>I feel cold below</label>
-        <input type="number" id="pref-tlo" value="15" step="1" onchange="onTempPref()"/>
-        <span class="temp-input-unit" id="pref-tlo-unit">&#176;C</span>
-      </div>
-      <div class="slider-row">
-        <div class="slider-lbl-row"><span class="slider-name">Cold sensitivity</span><span class="slider-val" id="cold-val">Moderate</span></div>
-        <input type="range" id="sl-cold" min="0" max="100" value="50" oninput="onSlider('cold')"/>
-        <div class="slider-ends"><span class="slider-end">Mild</span><span class="slider-end">Severe</span></div>
-      </div>
-      <div class="slider-row">
-        <div class="slider-lbl-row"><span class="slider-name">Humidity tolerance</span><span class="slider-val" id="hum-val">Moderate</span></div>
-        <input type="range" id="sl-hum" min="0" max="100" value="50" oninput="onSlider('hum')"/>
-        <div class="slider-ends"><span class="slider-end">Prefer dry</span><span class="slider-end">Tolerant</span></div>
-      </div>
-      <div class="slider-row">
-        <div class="slider-lbl-row"><span class="slider-name">Wind preference</span><span class="slider-val" id="wind-val">Moderate</span></div>
-        <input type="range" id="sl-wind" min="0" max="100" value="50" oninput="onSlider('wind')"/>
-        <div class="slider-ends"><span class="slider-end">Hate wind</span><span class="slider-end">Love wind</span></div>
-      </div>
-      <div class="slider-row">
-        <div class="liv-hardfail-row" style="margin-top:0">
-          <input type="checkbox" id="pref-rain" onchange="onRainPref()"/>
-          <label for="pref-rain" style="flex:1;font-size:clamp(13px,3.5vw,15px);font-weight:800;color:var(--text-head)">Rain lowers my score</label>
-          <div class="ibtn" onclick="showPop('Rain and your score',RAIN_INFO)">i</div>
-        </div>
-      </div>
-      <div style="margin-top:14px;border-top:1px solid var(--divider)">
-        <div class="adv-tog" id="liv-pref-tog" onclick="toggleLivPref()" style="padding:10px 0 6px">
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 2l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <span style="font-size:13px;font-weight:800;color:var(--text-head)">Liveability preferences</span>
-          <div class="ibtn" onclick="event.stopPropagation();showPop('Liveability preferences','These preferences apply to the Liveability Score in the Climate Explorer card.\n\nBand sliders let you choose your preferred range for each dimension. The score is highest within your chosen band and drops away on either side, with the sensitivity sliders controlling how steeply.\n\n"Rule out" toggles turn a preference into an absolute limit — any location beyond it scores zero overall, however well it does elsewhere, and the score explains which limits it broke.')">i</div>
-        </div>
-        <div id="liv-pref-panel" style="display:none">
-          <div class="liv-band-row">
-            <div class="liv-band-lbl-row">
-              <span class="liv-band-name">Summer days</span>
-              <div class="ibtn" onclick="showPop('Summer days','How warm a typical summer day can be: the average daytime high of the warmest month.\n\nThe score is full while a place is inside your limit and drops the further past it, as fast as your temperature sensitivity says.')">i</div>
-            </div>
-            <span class="liv-band-val" id="liv-heat-val">Up to 30°C</span>
-            <input type="range" id="sl-liv-heat" min="0" max="6" step="1" value="2" oninput="onLivBand('heat')"/>
-            <div class="slider-ends"><span class="slider-end">Up to 20°C</span><span class="slider-end">Up to 42°C+</span></div>
-            <div class="liv-band-sub" id="liv-heat-sub"></div>
-            <div class="liv-hardfail-row">
-              <input type="checkbox" id="hf-liv-heat" onchange="saveLivPrefs();renderLivScore();"/>
-              <label for="hf-liv-heat">Rule out anywhere hotter</label>
-            </div>
-          </div>
-          <div class="liv-band-row">
-            <div class="liv-band-lbl-row">
-              <span class="liv-band-name">Hottest days</span>
-              <div class="ibtn" onclick="showPop('Hottest days','How hot the hottest day of a typical year can be: the average of each year\'s single hottest day. Heatwaves are what push it up.\n\nIt usually runs about 6° above the summer-days figure, more inland and less on the coast.\n\nThe score is full while a place is inside your limit and drops the further past it, as fast as your temperature sensitivity says.')">i</div>
-            </div>
-            <span class="liv-band-val" id="liv-hot-val">Up to 36°C</span>
-            <input type="range" id="sl-liv-hot" min="0" max="7" step="1" value="3" oninput="onLivBand('hot')"/>
-            <div class="slider-ends"><span class="slider-end">Up to 25°C</span><span class="slider-end">Any heat</span></div>
-            <div class="liv-band-sub" id="liv-hot-sub"></div>
-            <div class="liv-hardfail-row">
-              <input type="checkbox" id="hf-liv-hot" onchange="saveLivPrefs();renderLivScore();"/>
-              <label for="hf-liv-hot">Rule out anywhere hotter</label>
-            </div>
-          </div>
-          <div class="liv-band-row">
-            <div class="liv-band-lbl-row">
-              <span class="liv-band-name">Winter days</span>
-              <div class="ibtn" onclick="showPop('Winter days','How cool a typical winter day can be: the average daytime high of the coolest month.\n\nThe score is full while a place is inside your limit and drops the further past it, as fast as your temperature sensitivity says.')">i</div>
-            </div>
-            <span class="liv-band-val" id="liv-winter-val">Down to 10°C</span>
-            <input type="range" id="sl-liv-winter" min="0" max="6" step="1" value="3" oninput="onLivBand('winter')"/>
-            <div class="slider-ends"><span class="slider-end">Down to 25°C</span><span class="slider-end">Any winter</span></div>
-            <div class="liv-band-sub" id="liv-winter-sub"></div>
-            <div class="liv-hardfail-row">
-              <input type="checkbox" id="hf-liv-winter" onchange="saveLivPrefs();renderLivScore();"/>
-              <label for="hf-liv-winter">Rule out anywhere colder</label>
-            </div>
-          </div>
-          <div class="liv-band-row">
-            <div class="liv-band-lbl-row">
-              <span class="liv-band-name">Coldest nights</span>
-              <div class="ibtn" onclick="showPop('Coldest nights','How cold the coldest night of a typical year can be: the average of each year\'s single coldest night. Frosts and cold snaps are what push it down.\n\nIt usually runs about 15° below the winter-days figure, more inland and less on the coast.\n\nThe score is full while a place is inside your limit and drops the further past it, as fast as your temperature sensitivity says.')">i</div>
-            </div>
-            <span class="liv-band-val" id="liv-cold-val">Down to −5°C</span>
-            <input type="range" id="sl-liv-cold" min="0" max="6" step="1" value="4" oninput="onLivBand('cold')"/>
-            <div class="slider-ends"><span class="slider-end">Down to 15°C</span><span class="slider-end">Any cold</span></div>
-            <div class="liv-band-sub" id="liv-cold-sub"></div>
-            <div class="liv-hardfail-row">
-              <input type="checkbox" id="hf-liv-cold" onchange="saveLivPrefs();renderLivScore();"/>
-              <label for="hf-liv-cold">Rule out anywhere colder</label>
-            </div>
-          </div>
-          <div class="liv-band-row">
-            <div class="liv-band-lbl-row">
-              <span class="liv-band-name">Peak humidity tolerance</span>
-              <div class="ibtn" onclick="showPop('Peak humidity tolerance','Based on the highest average dew point across all 12 months — the most humid the location gets in a typical year.\n\nDew point measures the actual moisture in the air regardless of temperature. Above ~21°C it feels sticky; above ~24°C it feels oppressive to most people.\n\nThe score is highest when peak dew point stays within your chosen ceiling and drops above it, controlled by humidity sensitivity.')">i</div>
-            </div>
-            <span class="liv-band-val" id="liv-dp-val">Moderate (≤20°C)</span>
-            <input type="range" id="sl-liv-dp" min="0" max="4" step="1" value="2" oninput="onLivBand('dp')"/>
-            <div class="slider-ends"><span class="slider-end">Very low</span><span class="slider-end">Any</span></div>
-            <div class="liv-band-sub" id="liv-dp-sub"></div>
-            <div class="liv-hardfail-row">
-              <input type="checkbox" id="hf-liv-dp" onchange="saveLivPrefs();renderLivScore();"/>
-              <label for="hf-liv-dp">Rule out anywhere more humid</label>
-            </div>
-          </div>
-          <div class="liv-band-row">
-            <div class="liv-band-lbl-row">
-              <span class="liv-band-name">Rainfall preference</span>
-              <div class="ibtn" onclick="showPop('Rainfall preference','Sets the minimum annual rainfall you prefer. Locations receiving at least this amount score highest for rainfall.\n\nScores drop below your chosen minimum, controlled by lifestyle sensitivity.\n\nLocations wetter than your band also attract a mild penalty — someone preferring Moderate rainfall may not want a rainforest.')">i</div>
-            </div>
-            <span class="liv-band-val" id="liv-rain-val">Moderate</span>
-            <input type="range" id="sl-liv-rain" min="0" max="4" step="1" value="2" oninput="onLivBand('rain')"/>
-            <div class="slider-ends"><span class="slider-end">Any</span><span class="slider-end">Very wet</span></div>
-            <div class="liv-band-sub" id="liv-rain-sub"></div>
-            <div class="liv-hardfail-row">
-              <input type="checkbox" id="hf-liv-rain" onchange="saveLivPrefs();renderLivScore();"/>
-              <label for="hf-liv-rain">Rule out anywhere drier</label>
-            </div>
-          </div>
-          <div class="liv-band-row">
-            <div class="liv-band-lbl-row">
-              <span class="liv-band-name">Sunshine preference</span>
-              <div class="ibtn" onclick="showPop('Sunshine preference','Sets the minimum annual sunshine hours you prefer. Locations meeting or exceeding this score highest.\n\nScores drop below your chosen minimum, controlled by lifestyle sensitivity. There is no penalty for exceeding your preference — more sunshine is never penalised.')">i</div>
-            </div>
-            <span class="liv-band-val" id="liv-sun-val">Moderate</span>
-            <input type="range" id="sl-liv-sun" min="0" max="4" step="1" value="2" oninput="onLivBand('sun')"/>
-            <div class="slider-ends"><span class="slider-end">Any</span><span class="slider-end">Very sunny</span></div>
-            <div class="liv-band-sub" id="liv-sun-sub"></div>
-            <div class="liv-hardfail-row">
-              <input type="checkbox" id="hf-liv-sun" onchange="saveLivPrefs();renderLivScore();"/>
-              <label for="hf-liv-sun">Rule out anywhere less sunny</label>
-            </div>
-          </div>
-          <div class="liv-band-row">
-            <div class="liv-band-lbl-row">
-              <span class="liv-band-name">Snow tolerance</span>
-              <div class="ibtn" onclick="showPop('Snow tolerance','Sets the maximum annual snowfall you can tolerate. Locations at or below this score highest.\n\nScores drop above your chosen ceiling, controlled by lifestyle sensitivity.\n\nMost locations globally score perfectly on this dimension — it only meaningfully penalises places with real winter snowfall.')">i</div>
-            </div>
-            <span class="liv-band-val" id="liv-snow-val">None</span>
-            <input type="range" id="sl-liv-snow" min="0" max="3" step="1" value="0" oninput="onLivBand('snow')"/>
-            <div class="slider-ends"><span class="slider-end">None</span><span class="slider-end">Any</span></div>
-            <div class="liv-band-sub" id="liv-snow-sub"></div>
-            <div class="liv-hardfail-row">
-              <input type="checkbox" id="hf-liv-snow" onchange="saveLivPrefs();renderLivScore();"/>
-              <label for="hf-liv-snow">Rule out anywhere snowier</label>
-            </div>
-          </div>
-          <div style="margin-bottom:14px;padding-top:4px;border-top:1px solid var(--divider)">
-            <div class="liv-band-lbl-row" style="margin-bottom:6px">
-              <span class="liv-band-name">Seasonality requirements</span>
-              <div class="ibtn" onclick="showPop('Seasonality requirements','These toggles require a location to have genuine seasonal variation.\n\nSummer must be warm: the warmest month must average at least 18°C daily max. Eliminates subantarctic islands, high-altitude tundra, and places like Reykjavik where summer never truly arrives.\n\nWinter must be cool: the coldest month must average below 18°C daily max. Eliminates year-round tropical climates like Singapore, Darwin, and Cairns for those who want genuine seasons.\n\nLeave both off if you prefer to score all climates equally regardless of seasonal range.')">i</div>
-            </div>
-            <div class="liv-hardfail-row">
-              <input type="checkbox" id="req-summer-warm" onchange="saveLivPrefs();renderLivScore();"/>
-              <label for="req-summer-warm">Summer must be warm (warmest month ≥18°C avg max)</label>
-            </div>
-            <div class="liv-hardfail-row" style="margin-top:6px">
-              <input type="checkbox" id="req-winter-cool" onchange="saveLivPrefs();renderLivScore();"/>
-              <label for="req-winter-cool">Winter must be cool (coldest month &lt;18°C avg max)</label>
-            </div>
-          </div>
-          <div class="liv-sens-row">
-            <div class="slider-lbl-row"><span class="slider-name">Temperature sensitivity</span><div class="ibtn" onclick="showPop('Temperature sensitivity','Controls how steeply the liveability score drops when a location\'s temperatures fall outside your preferences.\n\nMild: the score decreases gradually — places slightly beyond your range are not heavily penalised.\n\nSevere: the score drops steeply — even a small breach of your heat or cold tolerance significantly reduces the score.\n\nApplies to all four temperature dimensions: average summer heat, extreme heat, average winter cold, and extreme cold nights.')">i</div><span class="slider-val" id="liv-tsens-val">Moderate</span></div>
-            <input type="range" id="sl-liv-tsens" min="0" max="100" value="50" oninput="onLivSens('tsens')"/>
-            <div class="slider-ends"><span class="slider-end">Mild</span><span class="slider-end">Severe</span></div>
-          </div>
-          <div class="liv-sens-row">
-            <div class="slider-lbl-row"><span class="slider-name">Humidity sensitivity</span><div class="ibtn" onclick="showPop('Humidity sensitivity','Controls how steeply the liveability score drops when peak dew point exceeds your humidity preference.\n\nMild: high humidity climates are penalised gradually — a tropical wet season is a moderate concern.\n\nSevere: any meaningful breach of your dew point preference sharply reduces the score.\n\nPeak dew point is used rather than annual average — it reflects the worst the humidity gets, not what it\'s like year-round.')">i</div><span class="slider-val" id="liv-hsens-val">Moderate</span></div>
-            <input type="range" id="sl-liv-hsens" min="0" max="100" value="50" oninput="onLivSens('hsens')"/>
-            <div class="slider-ends"><span class="slider-end">Mild</span><span class="slider-end">Severe</span></div>
-          </div>
-          <div class="liv-sens-row">
-            <div class="slider-lbl-row"><span class="slider-name">Lifestyle sensitivity</span><div class="ibtn" onclick="showPop('Lifestyle sensitivity','Controls how steeply the liveability score drops when rainfall, sunshine, wind, or snowfall fall outside your preferences.\n\nMild: deviations from your preferred conditions are tolerated — a drier or cloudier place than ideal is only lightly penalised.\n\nSevere: places that meaningfully miss your rainfall, sunshine, wind, or snow preferences are scored down sharply.\n\nThis slider applies to all four lifestyle dimensions together. Wind preference, above, sets the wind limit (about 10 km/h on average at Hate wind, 24 at Love wind) and how much wind counts: up to 20 points at Hate wind, 7 at Neutral, 3 at Love wind.')">i</div><span class="slider-val" id="liv-lsens-val">Moderate</span></div>
-            <input type="range" id="sl-liv-lsens" min="0" max="100" value="50" oninput="onLivSens('lsens')"/>
-            <div class="slider-ends"><span class="slider-end">Mild</span><span class="slider-end">Severe</span></div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="card" id="settings-card" style="margin-bottom:0">
-    <div class="adv-tog" id="adv-tog" onclick="toggleAdv()">
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 2l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>Settings &amp; calibration (advanced)</span>
-    </div>
-    <div class="s-panel" id="s-panel">
-      <div class="sec-lbl" style="margin-top:8px">Your calibration</div>
-      <div class="sgrid" id="sgrid"></div>
-      <div class="wu-section">
-        <div class="sec-lbl">Personal Weather Station (Weather Underground)</div>
-        <div class="wu-hint">Enter your WU API key and a station ID to fetch hyperlocal conditions. <a href="https://www.wunderground.com/member/api-keys" target="_blank">Get an API key &#8599;</a></div>
-        <div class="wu-row"><input type="text" id="wu-api-key" placeholder="API key (32 characters)" oninput="saveWuKey()"/></div>
-        <div class="wu-row"><input type="text" id="wu-station-id" placeholder="Station ID (e.g. IVIC123)" onkeydown="if(event.key==='Enter')fetchWU()"/><button class="btn btn-p" onclick="fetchWU()">Fetch</button></div>
-        <div id="wu-status" class="status" style="display:none"></div>
-      </div>
-    </div>
-  </div>
-
   <div class="footer-row">
     <button class="share-btn" onclick="showHowItWorks()">How it works &#9432;</button>
     <button class="share-btn" onclick="shareScore()">Share &#8599;</button>
@@ -497,11 +260,297 @@
   </div>
 </div>
 
-<script src="js/core.js?v=5" defer></script>
+<!-- Settings: display options, preferences and advanced calibration. Opened by the cog in the top bar. -->
+<div class="pop-ov set-ov" id="set-ov" onclick="closeSettings()">
+  <div class="set-sheet" role="dialog" aria-modal="true" aria-labelledby="set-ttl" onclick="event.stopPropagation()">
+    <div class="set-head">
+      <div class="set-ttl" id="set-ttl">&#9881;&#65039; Settings</div>
+      <button class="set-x" id="set-x" onclick="closeSettings()" aria-label="Close settings">&#10005;</button>
+    </div>
+    <div class="set-body" id="set-body">
+      <div class="card">
+        <div class="sec-lbl">Display</div>
+        <div class="set-row">
+          <div class="set-row-l">Temperature</div>
+          <div class="set-seg" role="group" aria-label="Temperature units">
+            <button class="unit-btn active" id="btn-c" onclick="setUnit('C')">&#176;C</button>
+            <button class="unit-btn" id="btn-f" onclick="setUnit('F')">&#176;F</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="set-row-l">Theme<small>Auto follows your device</small></div>
+          <div class="set-seg" role="group" aria-label="Theme">
+            <button class="unit-btn active" id="th-auto" onclick="setTheme('auto')">Auto</button>
+            <button class="unit-btn" id="th-light" onclick="setTheme('light')">&#9728;&#65039; Light</button>
+            <button class="unit-btn" id="th-dark" onclick="setTheme('dark')">&#127769; Dark</button>
+          </div>
+        </div>
+      </div>
+      <div class="card" id="pref-card">
+        <div class="adv-tog open" id="pref-tog" onclick="togglePref()">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 2l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Preferences</span>
+          <div class="ibtn" onclick="event.stopPropagation();showPop('How preferences work','The temperature inputs set your personal comfort thresholds — the point at which you start feeling hot or cold.\n\nThe sensitivity sliders control how much it bothers you once you cross those thresholds. Mild means the score drops gradually; Severe means it drops steeply.\n\nHumidity and wind sliders work the same way — they adjust how much those conditions affect your score.\n\nAll preferences are saved automatically.')">i</div>
+          <div style="flex:1"></div>
+          <button class="slider-lock-btn" id="slider-lock-btn" onclick="event.stopPropagation();toggleSliderLock()">&#128275; Unlocked</button>
+        </div>
+        <div class="s-panel open" id="pref-panel">
+          <div class="sleep-box">
+            <div class="liv-hardfail-row" style="margin-top:0">
+              <input type="checkbox" id="pref-sleep" onchange="onSleepPref()"/>
+              <label for="pref-sleep" style="flex:1;font-size:clamp(13px,3.5vw,15px);font-weight:800;color:var(--text-head)">&#x1F319; Sleep comfort</label>
+              <div class="ibtn" onclick="showPop('Sleep comfort',SLEEP_INFO)">i</div>
+            </div>
+            <div id="sleep-opts" style="display:none">
+              <div class="temp-input-row sleep-hours">
+                <label for="sleep-from">Sleep hours</label>
+                <span class="sleep-times"><input type="text" id="sleep-from" value="9 pm" autocomplete="off" aria-label="Sleep from" onchange="onSleepPref()"/><span class="temp-input-unit">to</span><input type="text" id="sleep-to" value="7 am" autocomplete="off" aria-label="Sleep until" onchange="onSleepPref()"/></span>
+              </div>
+              <div class="temp-input-row">
+                <label for="sleep-thi">Too warm to sleep above</label>
+                <input type="number" id="sleep-thi" value="20" step="1" onchange="onSleepPref()"/>
+                <span class="temp-input-unit" id="sleep-thi-unit">&#176;C</span>
+              </div>
+              <div class="temp-input-row">
+                <label for="sleep-tlo">Too cold to sleep below</label>
+                <input type="number" id="sleep-tlo" value="12" step="1" onchange="onSleepPref()"/>
+                <span class="temp-input-unit" id="sleep-tlo-unit">&#176;C</span>
+              </div>
+            </div>
+          </div>
+          <div class="temp-input-row" style="margin-top:10px">
+            <label>I feel hot above</label>
+            <input type="number" id="pref-thi" value="28" step="1" onchange="onTempPref()"/>
+            <span class="temp-input-unit" id="pref-thi-unit">&#176;C</span>
+          </div>
+          <div class="slider-row">
+            <div class="slider-lbl-row"><span class="slider-name">Heat sensitivity</span><span class="slider-val" id="heat-val">Moderate</span></div>
+            <input type="range" id="sl-heat" min="0" max="100" value="50" oninput="onSlider('heat')"/>
+            <div class="slider-ends"><span class="slider-end">Mild</span><span class="slider-end">Severe</span></div>
+          </div>
+          <div class="temp-input-row" style="margin-top:10px">
+            <label>I feel cold below</label>
+            <input type="number" id="pref-tlo" value="15" step="1" onchange="onTempPref()"/>
+            <span class="temp-input-unit" id="pref-tlo-unit">&#176;C</span>
+          </div>
+          <div class="slider-row">
+            <div class="slider-lbl-row"><span class="slider-name">Cold sensitivity</span><span class="slider-val" id="cold-val">Moderate</span></div>
+            <input type="range" id="sl-cold" min="0" max="100" value="50" oninput="onSlider('cold')"/>
+            <div class="slider-ends"><span class="slider-end">Mild</span><span class="slider-end">Severe</span></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-lbl-row"><span class="slider-name">Humidity tolerance</span><span class="slider-val" id="hum-val">Moderate</span></div>
+            <input type="range" id="sl-hum" min="0" max="100" value="50" oninput="onSlider('hum')"/>
+            <div class="slider-ends"><span class="slider-end">Prefer dry</span><span class="slider-end">Tolerant</span></div>
+          </div>
+          <div class="slider-row">
+            <div class="slider-lbl-row"><span class="slider-name">Wind preference</span><span class="slider-val" id="wind-val">Moderate</span></div>
+            <input type="range" id="sl-wind" min="0" max="100" value="50" oninput="onSlider('wind')"/>
+            <div class="slider-ends"><span class="slider-end">Hate wind</span><span class="slider-end">Love wind</span></div>
+          </div>
+          <div class="slider-row">
+            <div class="liv-hardfail-row" style="margin-top:0">
+              <input type="checkbox" id="pref-rain" onchange="onRainPref()"/>
+              <label for="pref-rain" style="flex:1;font-size:clamp(13px,3.5vw,15px);font-weight:800;color:var(--text-head)">Rain lowers my score</label>
+              <div class="ibtn" onclick="showPop('Rain and your score',RAIN_INFO)">i</div>
+            </div>
+          </div>
+          <div style="margin-top:14px;border-top:1px solid var(--divider)">
+            <div class="adv-tog" id="liv-pref-tog" onclick="toggleLivPref()" style="padding:10px 0 6px">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 2l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span style="font-size:13px;font-weight:800;color:var(--text-head)">Liveability preferences</span>
+              <div class="ibtn" onclick="event.stopPropagation();showPop('Liveability preferences','These preferences apply to the Liveability Score in the Climate Explorer card.\n\nBand sliders let you choose your preferred range for each dimension. The score is highest within your chosen band and drops away on either side, with the sensitivity sliders controlling how steeply.\n\n"Rule out" toggles turn a preference into an absolute limit — any location beyond it scores zero overall, however well it does elsewhere, and the score explains which limits it broke.')">i</div>
+            </div>
+            <div id="liv-pref-panel" style="display:none">
+              <div class="liv-band-row">
+                <div class="liv-band-lbl-row">
+                  <span class="liv-band-name">Summer days</span>
+                  <div class="ibtn" onclick="showPop('Summer days','How warm a typical summer day can be: the average daytime high of the warmest month.\n\nThe score is full while a place is inside your limit and drops the further past it, as fast as your temperature sensitivity says.')">i</div>
+                </div>
+                <span class="liv-band-val" id="liv-heat-val">Up to 30°C</span>
+                <input type="range" id="sl-liv-heat" min="0" max="6" step="1" value="2" oninput="onLivBand('heat')"/>
+                <div class="slider-ends"><span class="slider-end">Up to 20°C</span><span class="slider-end">Up to 42°C+</span></div>
+                <div class="liv-band-sub" id="liv-heat-sub"></div>
+                <div class="liv-hardfail-row">
+                  <input type="checkbox" id="hf-liv-heat" onchange="saveLivPrefs();renderLivScore();"/>
+                  <label for="hf-liv-heat">Rule out anywhere hotter</label>
+                </div>
+              </div>
+              <div class="liv-band-row">
+                <div class="liv-band-lbl-row">
+                  <span class="liv-band-name">Hottest days</span>
+                  <div class="ibtn" onclick="showPop('Hottest days','How hot the hottest day of a typical year can be: the average of each year\'s single hottest day. Heatwaves are what push it up.\n\nIt usually runs about 6° above the summer-days figure, more inland and less on the coast.\n\nThe score is full while a place is inside your limit and drops the further past it, as fast as your temperature sensitivity says.')">i</div>
+                </div>
+                <span class="liv-band-val" id="liv-hot-val">Up to 36°C</span>
+                <input type="range" id="sl-liv-hot" min="0" max="7" step="1" value="3" oninput="onLivBand('hot')"/>
+                <div class="slider-ends"><span class="slider-end">Up to 25°C</span><span class="slider-end">Any heat</span></div>
+                <div class="liv-band-sub" id="liv-hot-sub"></div>
+                <div class="liv-hardfail-row">
+                  <input type="checkbox" id="hf-liv-hot" onchange="saveLivPrefs();renderLivScore();"/>
+                  <label for="hf-liv-hot">Rule out anywhere hotter</label>
+                </div>
+              </div>
+              <div class="liv-band-row">
+                <div class="liv-band-lbl-row">
+                  <span class="liv-band-name">Winter days</span>
+                  <div class="ibtn" onclick="showPop('Winter days','How cool a typical winter day can be: the average daytime high of the coolest month.\n\nThe score is full while a place is inside your limit and drops the further past it, as fast as your temperature sensitivity says.')">i</div>
+                </div>
+                <span class="liv-band-val" id="liv-winter-val">Down to 10°C</span>
+                <input type="range" id="sl-liv-winter" min="0" max="6" step="1" value="3" oninput="onLivBand('winter')"/>
+                <div class="slider-ends"><span class="slider-end">Down to 25°C</span><span class="slider-end">Any winter</span></div>
+                <div class="liv-band-sub" id="liv-winter-sub"></div>
+                <div class="liv-hardfail-row">
+                  <input type="checkbox" id="hf-liv-winter" onchange="saveLivPrefs();renderLivScore();"/>
+                  <label for="hf-liv-winter">Rule out anywhere colder</label>
+                </div>
+              </div>
+              <div class="liv-band-row">
+                <div class="liv-band-lbl-row">
+                  <span class="liv-band-name">Coldest nights</span>
+                  <div class="ibtn" onclick="showPop('Coldest nights','How cold the coldest night of a typical year can be: the average of each year\'s single coldest night. Frosts and cold snaps are what push it down.\n\nIt usually runs about 15° below the winter-days figure, more inland and less on the coast.\n\nThe score is full while a place is inside your limit and drops the further past it, as fast as your temperature sensitivity says.')">i</div>
+                </div>
+                <span class="liv-band-val" id="liv-cold-val">Down to −5°C</span>
+                <input type="range" id="sl-liv-cold" min="0" max="6" step="1" value="4" oninput="onLivBand('cold')"/>
+                <div class="slider-ends"><span class="slider-end">Down to 15°C</span><span class="slider-end">Any cold</span></div>
+                <div class="liv-band-sub" id="liv-cold-sub"></div>
+                <div class="liv-hardfail-row">
+                  <input type="checkbox" id="hf-liv-cold" onchange="saveLivPrefs();renderLivScore();"/>
+                  <label for="hf-liv-cold">Rule out anywhere colder</label>
+                </div>
+              </div>
+              <div class="liv-band-row">
+                <div class="liv-band-lbl-row">
+                  <span class="liv-band-name">Peak humidity tolerance</span>
+                  <div class="ibtn" onclick="showPop('Peak humidity tolerance','Based on the highest average dew point across all 12 months — the most humid the location gets in a typical year.\n\nDew point measures the actual moisture in the air regardless of temperature. Above ~21°C it feels sticky; above ~24°C it feels oppressive to most people.\n\nThe score is highest when peak dew point stays within your chosen ceiling and drops above it, controlled by humidity sensitivity.')">i</div>
+                </div>
+                <span class="liv-band-val" id="liv-dp-val">Moderate (≤20°C)</span>
+                <input type="range" id="sl-liv-dp" min="0" max="4" step="1" value="2" oninput="onLivBand('dp')"/>
+                <div class="slider-ends"><span class="slider-end">Very low</span><span class="slider-end">Any</span></div>
+                <div class="liv-band-sub" id="liv-dp-sub"></div>
+                <div class="liv-hardfail-row">
+                  <input type="checkbox" id="hf-liv-dp" onchange="saveLivPrefs();renderLivScore();"/>
+                  <label for="hf-liv-dp">Rule out anywhere more humid</label>
+                </div>
+              </div>
+              <div class="liv-band-row">
+                <div class="liv-band-lbl-row">
+                  <span class="liv-band-name">Rainfall preference</span>
+                  <div class="ibtn" onclick="showPop('Rainfall preference','Sets the minimum annual rainfall you prefer. Locations receiving at least this amount score highest for rainfall.\n\nScores drop below your chosen minimum, controlled by lifestyle sensitivity.\n\nLocations wetter than your band also attract a mild penalty — someone preferring Moderate rainfall may not want a rainforest.')">i</div>
+                </div>
+                <span class="liv-band-val" id="liv-rain-val">Moderate</span>
+                <input type="range" id="sl-liv-rain" min="0" max="4" step="1" value="2" oninput="onLivBand('rain')"/>
+                <div class="slider-ends"><span class="slider-end">Any</span><span class="slider-end">Very wet</span></div>
+                <div class="liv-band-sub" id="liv-rain-sub"></div>
+                <div class="liv-hardfail-row">
+                  <input type="checkbox" id="hf-liv-rain" onchange="saveLivPrefs();renderLivScore();"/>
+                  <label for="hf-liv-rain">Rule out anywhere drier</label>
+                </div>
+              </div>
+              <div class="liv-band-row">
+                <div class="liv-band-lbl-row">
+                  <span class="liv-band-name">Sunshine preference</span>
+                  <div class="ibtn" onclick="showPop('Sunshine preference','Sets the minimum annual sunshine hours you prefer. Locations meeting or exceeding this score highest.\n\nScores drop below your chosen minimum, controlled by lifestyle sensitivity. There is no penalty for exceeding your preference — more sunshine is never penalised.')">i</div>
+                </div>
+                <span class="liv-band-val" id="liv-sun-val">Moderate</span>
+                <input type="range" id="sl-liv-sun" min="0" max="4" step="1" value="2" oninput="onLivBand('sun')"/>
+                <div class="slider-ends"><span class="slider-end">Any</span><span class="slider-end">Very sunny</span></div>
+                <div class="liv-band-sub" id="liv-sun-sub"></div>
+                <div class="liv-hardfail-row">
+                  <input type="checkbox" id="hf-liv-sun" onchange="saveLivPrefs();renderLivScore();"/>
+                  <label for="hf-liv-sun">Rule out anywhere less sunny</label>
+                </div>
+              </div>
+              <div class="liv-band-row">
+                <div class="liv-band-lbl-row">
+                  <span class="liv-band-name">Snow tolerance</span>
+                  <div class="ibtn" onclick="showPop('Snow tolerance','Sets the maximum annual snowfall you can tolerate. Locations at or below this score highest.\n\nScores drop above your chosen ceiling, controlled by lifestyle sensitivity.\n\nMost locations globally score perfectly on this dimension — it only meaningfully penalises places with real winter snowfall.')">i</div>
+                </div>
+                <span class="liv-band-val" id="liv-snow-val">None</span>
+                <input type="range" id="sl-liv-snow" min="0" max="3" step="1" value="0" oninput="onLivBand('snow')"/>
+                <div class="slider-ends"><span class="slider-end">None</span><span class="slider-end">Any</span></div>
+                <div class="liv-band-sub" id="liv-snow-sub"></div>
+                <div class="liv-hardfail-row">
+                  <input type="checkbox" id="hf-liv-snow" onchange="saveLivPrefs();renderLivScore();"/>
+                  <label for="hf-liv-snow">Rule out anywhere snowier</label>
+                </div>
+              </div>
+              <div style="margin-bottom:14px;padding-top:4px;border-top:1px solid var(--divider)">
+                <div class="liv-band-lbl-row" style="margin-bottom:6px">
+                  <span class="liv-band-name">Seasonality requirements</span>
+                  <div class="ibtn" onclick="showPop('Seasonality requirements','These toggles require a location to have genuine seasonal variation.\n\nSummer must be warm: the warmest month must average at least 18°C daily max. Eliminates subantarctic islands, high-altitude tundra, and places like Reykjavik where summer never truly arrives.\n\nWinter must be cool: the coldest month must average below 18°C daily max. Eliminates year-round tropical climates like Singapore, Darwin, and Cairns for those who want genuine seasons.\n\nLeave both off if you prefer to score all climates equally regardless of seasonal range.')">i</div>
+                </div>
+                <div class="liv-hardfail-row">
+                  <input type="checkbox" id="req-summer-warm" onchange="saveLivPrefs();renderLivScore();"/>
+                  <label for="req-summer-warm">Summer must be warm (warmest month ≥18°C avg max)</label>
+                </div>
+                <div class="liv-hardfail-row" style="margin-top:6px">
+                  <input type="checkbox" id="req-winter-cool" onchange="saveLivPrefs();renderLivScore();"/>
+                  <label for="req-winter-cool">Winter must be cool (coldest month &lt;18°C avg max)</label>
+                </div>
+              </div>
+              <div class="liv-sens-row">
+                <div class="slider-lbl-row"><span class="slider-name">Temperature sensitivity</span><div class="ibtn" onclick="showPop('Temperature sensitivity','Controls how steeply the liveability score drops when a location\'s temperatures fall outside your preferences.\n\nMild: the score decreases gradually — places slightly beyond your range are not heavily penalised.\n\nSevere: the score drops steeply — even a small breach of your heat or cold tolerance significantly reduces the score.\n\nApplies to all four temperature dimensions: average summer heat, extreme heat, average winter cold, and extreme cold nights.')">i</div><span class="slider-val" id="liv-tsens-val">Moderate</span></div>
+                <input type="range" id="sl-liv-tsens" min="0" max="100" value="50" oninput="onLivSens('tsens')"/>
+                <div class="slider-ends"><span class="slider-end">Mild</span><span class="slider-end">Severe</span></div>
+              </div>
+              <div class="liv-sens-row">
+                <div class="slider-lbl-row"><span class="slider-name">Humidity sensitivity</span><div class="ibtn" onclick="showPop('Humidity sensitivity','Controls how steeply the liveability score drops when peak dew point exceeds your humidity preference.\n\nMild: high humidity climates are penalised gradually — a tropical wet season is a moderate concern.\n\nSevere: any meaningful breach of your dew point preference sharply reduces the score.\n\nPeak dew point is used rather than annual average — it reflects the worst the humidity gets, not what it\'s like year-round.')">i</div><span class="slider-val" id="liv-hsens-val">Moderate</span></div>
+                <input type="range" id="sl-liv-hsens" min="0" max="100" value="50" oninput="onLivSens('hsens')"/>
+                <div class="slider-ends"><span class="slider-end">Mild</span><span class="slider-end">Severe</span></div>
+              </div>
+              <div class="liv-sens-row">
+                <div class="slider-lbl-row"><span class="slider-name">Lifestyle sensitivity</span><div class="ibtn" onclick="showPop('Lifestyle sensitivity','Controls how steeply the liveability score drops when rainfall, sunshine, wind, or snowfall fall outside your preferences.\n\nMild: deviations from your preferred conditions are tolerated — a drier or cloudier place than ideal is only lightly penalised.\n\nSevere: places that meaningfully miss your rainfall, sunshine, wind, or snow preferences are scored down sharply.\n\nThis slider applies to all four lifestyle dimensions together. Wind preference, above, sets the wind limit (about 10 km/h on average at Hate wind, 24 at Love wind) and how much wind counts: up to 20 points at Hate wind, 7 at Neutral, 3 at Love wind.')">i</div><span class="slider-val" id="liv-lsens-val">Moderate</span></div>
+                <input type="range" id="sl-liv-lsens" min="0" max="100" value="50" oninput="onLivSens('lsens')"/>
+                <div class="slider-ends"><span class="slider-end">Mild</span><span class="slider-end">Severe</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="settings-card">
+        <div class="adv-tog" id="adv-tog" onclick="toggleAdv()">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 2l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Settings &amp; calibration (advanced)</span>
+        </div>
+        <div class="s-panel" id="s-panel">
+          <div class="sec-lbl" style="margin-top:8px">Your calibration</div>
+          <div class="sgrid" id="sgrid"></div>
+          <div class="wu-section">
+            <div class="sec-lbl">Personal Weather Station (Weather Underground)</div>
+            <div class="wu-hint">Enter your WU API key and a station ID to fetch hyperlocal conditions. <a href="https://www.wunderground.com/member/api-keys" target="_blank">Get an API key &#8599;</a></div>
+            <div class="wu-row"><input type="text" id="wu-api-key" placeholder="API key (32 characters)" oninput="saveWuKey()"/></div>
+            <div class="wu-row"><input type="text" id="wu-station-id" placeholder="Station ID (e.g. IVIC123)" onkeydown="if(event.key==='Enter')fetchWU()"/><button class="btn btn-p" onclick="fetchWU()">Fetch</button></div>
+            <div id="wu-status" class="status" style="display:none"></div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="sec-lbl">Back up and restore</div>
+        <div class="bk-note">Settings are kept on this device only, and a phone can clear them. Save a backup code somewhere safe, like Notes, to restore them later or copy them to another device. It includes your Weather Underground key if you’ve entered one, so keep it private.</div>
+        <div class="bk-btns">
+          <button class="btn btn-p" onclick="backupCopy()">Save a backup code</button>
+          <button class="btn" onclick="backupOpen()">Restore</button>
+        </div>
+        <div id="bk-restore" style="display:none">
+          <textarea id="bk-text" class="bk-text" rows="3" placeholder="Paste a backup code here" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+          <button class="btn btn-p" style="width:100%" onclick="backupRestore()">Restore these settings</button>
+        </div>
+      </div>
+      <div class="set-foot">
+        <button class="share-btn" onclick="closeSettings();showHowItWorks()">How it works &#9432;</button>
+        <button class="share-btn" onclick="replayOnboard()">Show the welcome again</button>
+      </div>
+      <p class="footer-note" style="margin-bottom:4px">Settings are saved on this device only.</p>
+    </div>
+  </div>
+</div>
+
+<script src="js/core.js?v=6" defer></script>
 <script src="js/hazards.js?v=3" defer></script>
-<script src="js/app.js?v=7" defer></script>
+<script src="js/app.js?v=8" defer></script>
 <script src="js/forecast.js?v=4" defer></script>
-<script src="js/climate.js?v=6" defer></script>
-<script src="js/init.js?v=3" defer></script>
+<script src="js/climate.js?v=7" defer></script>
+<script src="js/init.js?v=4" defer></script>
 </body>
 </html>

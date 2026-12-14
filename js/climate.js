@@ -686,78 +686,73 @@ function onLivSens(id){
   saveLivPrefs();
   renderLivScore();
 }
+// ── Saving liveability preferences ──
+// Saved under LIV_KEY as the values themselves (°C, mm, hours, cm), not slider positions, so a
+// change to a band list can never shift what someone chose: on loading, each value goes to the
+// nearest notch. Settings in the older "liv_prefs" (slider positions) are read once, converted
+// and saved here; the old key is left alone, so an older copy of the app still running from a
+// cache keeps its own settings and can't overwrite these. Loading never saves: _livLoading
+// stops the slider handlers writing while the saved values go back on the sliders.
+var LIV_KEY="liv_prefs_v3",_livLoading=false;
+var LIV_KEYS={heat:"max",hot:"max",winter:"min",cold:"min",dp:"max",rain:"min",sun:"min",snow:"max"};
+var LIV_DEFAULTS={heat:30,hot:36,winter:10,cold:-5,dp:20,rain:600,sun:1800,snow:0,tsens:50,hsens:50,lsens:50};
+var LIV_CHECKS={hfHeat:"hf-liv-heat",hfHot:"hf-liv-hot",hfWinter:"hf-liv-winter",hfCold:"hf-liv-cold",hfDp:"hf-liv-dp",
+  hfRain:"hf-liv-rain",hfSun:"hf-liv-sun",hfSnow:"hf-liv-snow",reqSummerWarm:"req-summer-warm",reqWinterCool:"req-winter-cool"};
+function livBandValue(dim){
+  var el=document.getElementById("sl-liv-"+dim),b=LIV_BANDS[dim];
+  var i=Math.max(0,Math.min(b.length-1,parseInt(el.value)||0));
+  return b[i][LIV_KEYS[dim]];
+}
+function livReadJSON(key){try{var v=JSON.parse(localStorage.getItem(key)||"null");return v&&typeof v==="object"?v:null;}catch(e){return null;}}
 function saveLivPrefs(){
-  var p={bv:2,
-    heat:parseInt(document.getElementById("sl-liv-heat").value),
-    hot:parseInt(document.getElementById("sl-liv-hot").value),
-    winter:parseInt(document.getElementById("sl-liv-winter").value),
-    cold:parseInt(document.getElementById("sl-liv-cold").value),coldV:2,
-    rain:parseInt(document.getElementById("sl-liv-rain").value),
-    sun:parseInt(document.getElementById("sl-liv-sun").value),
-    snow:parseInt(document.getElementById("sl-liv-snow").value),
-    dp:parseInt(document.getElementById("sl-liv-dp").value),
-    tsens:parseInt(document.getElementById("sl-liv-tsens").value),
-    hsens:parseInt(document.getElementById("sl-liv-hsens").value),
-    lsens:parseInt(document.getElementById("sl-liv-lsens").value),
-    hfHeat:document.getElementById("hf-liv-heat").checked,
-    hfHot:document.getElementById("hf-liv-hot").checked,
-    hfWinter:document.getElementById("hf-liv-winter").checked,
-    hfCold:document.getElementById("hf-liv-cold").checked,
-    hfDp:document.getElementById("hf-liv-dp").checked,
-    hfRain:document.getElementById("hf-liv-rain").checked,
-    hfSun:document.getElementById("hf-liv-sun").checked,
-    hfSnow:document.getElementById("hf-liv-snow").checked,
-    reqSummerWarm:document.getElementById("req-summer-warm").checked,
-    reqWinterCool:document.getElementById("req-winter-cool").checked
-  };
-  localStorage.setItem("liv_prefs",JSON.stringify(p));
+  if(_livLoading)return;
+  var p={v:3,t:Date.now()};
+  for(var d in LIV_KEYS)p[d]=livBandValue(d);
+  ["tsens","hsens","lsens"].forEach(function(k){p[k]=parseInt(document.getElementById("sl-liv-"+k).value);});
+  for(var c in LIV_CHECKS)p[c]=document.getElementById(LIV_CHECKS[c]).checked;
+  try{localStorage.setItem(LIV_KEY,JSON.stringify(p));}catch(e){}
+}
+// Settings in the older format, as values: bv:2 saved positions in today's band lists, and
+// anything earlier saved positions in the lists used before 24 Nov 2026
+function livFromOld(o){
+  var p={},oldN=o.bv!==2;
+  function val(dim,saved){
+    if(saved===undefined||saved===null)return undefined;
+    if(oldN&&LIV_OLD_NOTCHES[dim]){var on=LIV_OLD_NOTCHES[dim];return on[Math.max(0,Math.min(saved,on.length-1))];}
+    var b=LIV_BANDS[dim];return b[Math.max(0,Math.min(saved,b.length-1))][LIV_KEYS[dim]];
+  }
+  ["heat","hot","winter","dp","rain","sun","snow"].forEach(function(d){var v=val(d,o[d]);if(v!==undefined)p[d]=v;});
+  if(o.cold!==undefined)p.cold=val("cold",o.cold+(o.coldV===2||!oldN?0:2)); // before coldV:2 the scale started at 5°C
+  // Hottest days and winter days once came from the other two sliders: start them at the
+  // typical gaps in the climate data (about 6° above summer days, 15° above coldest nights)
+  if(p.hot===undefined&&o.heat!==undefined)p.hot=(p.heat!=null?p.heat:30)+6;
+  if(p.winter===undefined&&o.cold!==undefined)p.winter=p.cold<=-99?-99:(p.cold!=null?p.cold:-5)+15;
+  ["tsens","hsens","lsens"].forEach(function(k){if(o[k]!==undefined)p[k]=o[k];});
+  for(var c in LIV_CHECKS)if(o[c]!==undefined)p[c]=!!o[c];
+  if(o.hfHot===undefined&&o.hfHeat!==undefined)p.hfHot=!!o.hfHeat;
+  return p;
 }
 function loadLivPrefs(){
-  var p=JSON.parse(localStorage.getItem("liv_prefs")||"{}");
-  function sv(id,val){var el=document.getElementById(id);if(el)el.value=val;}
-  function sc(id,val){var el=document.getElementById(id);if(el)el.checked=val;}
   // The number of notches comes from the band lists, not the page, so the two can't disagree
   for(var d in LIV_BANDS){var el=document.getElementById("sl-liv-"+d);if(el)el.max=LIV_BANDS[d].length-1;}
-  // A saved notch, or the default value's notch. Settings from before bv:2 count the old notches.
-  var oldNotches=p.bv!==2;
-  function notch(dim,saved,def){
-    if(saved===undefined||saved===null)return livNotch(dim,def);
-    if(!oldNotches||!LIV_OLD_NOTCHES[dim])return saved;
-    var ov=LIV_OLD_NOTCHES[dim][Math.max(0,Math.min(saved,LIV_OLD_NOTCHES[dim].length-1))];
-    return livNotch(dim,ov);
-  }
-  sv("sl-liv-heat",notch("heat",p.heat,30));
-  var oldCold=p.cold!==undefined?p.cold+(p.coldV===2?0:2):undefined; // before coldV:2 the scale started at 5°C
-  var cold=notch("cold",oldCold,-5);
-  sv("sl-liv-cold",cold);
-  // Hottest days and winter days were once worked out from the other two sliders. For settings
-  // saved before they had their own, start them at the typical gaps in the climate data: the
-  // hottest day runs about 6° above the warmest month's average day, and the coolest month's
-  // average day about 15° above the coldest night.
-  function near(bands,v,key){var bi=0;for(var i=0;i<bands.length;i++)if(Math.abs(bands[i][key]-v)<Math.abs(bands[bi][key]-v))bi=i;return bi;}
-  var heatMax=LIV_HEAT_BANDS[notch("heat",p.heat,30)].max,coldMin=LIV_COLD_BANDS[cold].min;
-  sv("sl-liv-hot",p.hot!==undefined?notch("hot",p.hot):near(LIV_HOT_BANDS,heatMax+6,"max"));
-  sv("sl-liv-winter",p.winter!==undefined?notch("winter",p.winter):coldMin<=-99?LIV_WINTER_BANDS.length-1:near(LIV_WINTER_BANDS,coldMin+15,"min"));
-  sv("sl-liv-rain",notch("rain",p.rain,600));
-  sv("sl-liv-sun",p.sun!==undefined?p.sun:2);
-  sv("sl-liv-snow",p.snow!==undefined?p.snow:0);
-  sv("sl-liv-dp",notch("dp",p.dp,20));
-  sv("sl-liv-tsens",p.tsens!==undefined?p.tsens:50);
-  sv("sl-liv-hsens",p.hsens!==undefined?p.hsens:50);
-  sv("sl-liv-lsens",p.lsens!==undefined?p.lsens:50);
-  sc("hf-liv-heat",p.hfHeat||false);
-  sc("hf-liv-hot",p.hfHot!==undefined?p.hfHot:(p.hfHeat||false));
-  sc("hf-liv-winter",p.hfWinter||false);
-  sc("hf-liv-cold",p.hfCold||false);
-  sc("hf-liv-dp",p.hfDp||false);
-  sc("hf-liv-rain",p.hfRain||false);
-  sc("hf-liv-sun",p.hfSun||false);
-  sc("hf-liv-snow",p.hfSnow||false);
-  sc("req-summer-warm",p.reqSummerWarm||false);
-  sc("req-winter-cool",p.reqWinterCool||false);
-  ["heat","hot","winter","cold","dp","rain","sun","snow"].forEach(function(d){onLivBand(d);});
-  ["tsens","hsens","lsens"].forEach(function(s){onLivSens(s);});
-  livUnitText();
+  var p=livReadJSON(LIV_KEY),migrated=false;
+  if(!p||p.v!==3){var o=livReadJSON("liv_prefs");p=o?livFromOld(o):{};migrated=!!o;}
+  _livLoading=true;
+  try{
+    for(d in LIV_KEYS){
+      var v=typeof p[d]==="number"&&isFinite(p[d])?p[d]:LIV_DEFAULTS[d];
+      var sl=document.getElementById("sl-liv-"+d);if(sl)sl.value=livNotch(d,v);
+    }
+    ["tsens","hsens","lsens"].forEach(function(k){
+      var v=typeof p[k]==="number"&&isFinite(p[k])?Math.max(0,Math.min(100,p[k])):LIV_DEFAULTS[k];
+      var sl=document.getElementById("sl-liv-"+k);if(sl)sl.value=v;
+    });
+    for(var c in LIV_CHECKS){var cb=document.getElementById(LIV_CHECKS[c]);if(cb)cb.checked=!!p[c];}
+    ["heat","hot","winter","cold","dp","rain","sun","snow"].forEach(function(d){onLivBand(d);});
+    ["tsens","hsens","lsens"].forEach(function(s){onLivSens(s);});
+    livUnitText();
+  }finally{_livLoading=false;}
+  if(migrated)saveLivPrefs();   // once, so the converted values are kept in the new form
 }
 function getLivPrefs(){
   return{

@@ -13,6 +13,7 @@ applySliderLock();
 initTempPrefs();
 initSleepPrefs();
 viewFromAddress();
+initSetHint();
 (function(){
   var p=new URLSearchParams(window.location.search);
   var lat=parseFloat(p.get('lat')),lon=parseFloat(p.get('lon')),label=p.get('label')||'';
