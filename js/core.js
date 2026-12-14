@@ -552,7 +552,7 @@ var SETTINGS=[
   {id:"s-rmax",label:"Rain max penalty (pts)",val:15,step:1,title:"Rain penalty",info:"Points taken off for heavy rain (4 mm or more in an hour) at a comfortable temperature. Lighter rain takes off less. Below your cold threshold the penalty grows, up to two and a half times this value in cold, windy rain. Only applies when \u201CRain lowers my score\u201D is on in Preferences."}
 ];
 function showPop(title,text){document.getElementById("pop-ttl").textContent=title;document.getElementById("pop-body").textContent=text;document.getElementById("pop-ov").classList.add("open");}
-function closePop(){document.getElementById("pop-ov").classList.remove("open");}
+function closePop(){var o=document.getElementById("pop-ov");o.classList.remove("open");var p=o.querySelector(".pop");if(p)p.classList.remove("pop-wide");}
 // Folds each bold heading + its paragraph in "How it works" into a tap-to-open section.
 // Works on the rendered popup, so new sections added to the text get the same treatment.
 function hiwCollapse(wrap){

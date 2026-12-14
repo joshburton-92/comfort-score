@@ -1,0 +1,439 @@
+// Comfort Score · indoors.js — Indoors: room temperature forecasts and heating/cooling advice
+// Loaded by index.html (classic script, deferred, before init.js). All names are global.
+//
+// Each room learns how it follows the weather from readings typed in by hand. A closed-up room
+// is modelled as a first-order lag behind the outside air: it drifts towards a + b × outside
+// temperature, with a time constant of tau hours. a, b and tau are fitted from readings taken with
+// the room closed (b is pulled towards a typical value until there are enough readings to trust).
+// With the windows open it follows outside faster (tauW hours), offset by c. Readings with the air
+// conditioner or heater on are kept but not fitted.
+// The advice simulates the next 36 hours hour by hour: windows open whenever that brings the room
+// closer to the range it should be in, and weather allows; then cooling or heating covers what's left.
+
+// ── Rooms and storage ──────────────────────────────────────────────────────
+var IND_KEY="indoor_rooms",IND_SEL="indoor_sel",IND_MAX=200;
+var IND_TAUS=[2,3,4,6,9,12,18],IND_TAUW=[1,2,3];
+var IND_DEF={tau:6,b:0.35,eq20:21.5,tauW:1.5,c:1.0};   // typical house: 21.5°C closed up with 20°C outside
+var IND_EQ={
+  rcac:{n:"Reverse-cycle air conditioner",cool:1,heat:1,lead:0.5,e:"❄️"},
+  portable:{n:"Portable air conditioner",cool:1,lead:0.5,e:"❄️"},
+  portableHeat:{n:"Portable unit also heats (reverse cycle)",heat:1,lead:0.5,e:"🔥",sub:"portable"},
+  evap:{n:"Evaporative cooler",cool:1,lead:0,e:"💧"},
+  fan:{n:"Ceiling or pedestal fan",fan:1,lead:0,e:"🌀"},
+  heater:{n:"Electric or gas heater",heat:1,lead:0.5,e:"🔥"},
+  wood:{n:"Wood (combustion) heater",heat:1,lead:1.5,e:"🪵"},
+  woodFan:{n:"Wood heater has a fan",lead:0,sub:"wood"},
+  fire:{n:"Open fireplace",heat:1,lead:1,e:"🔥"}
+};
+var IND_TYPES={bedroom:"Bedroom",living:"Living area",study:"Study or office",other:"Other room"};
+function indLoad(){try{var r=JSON.parse(localStorage.getItem(IND_KEY)||"[]");return Array.isArray(r)?r:[];}catch(e){return[];}}
+function indSave(rooms){try{localStorage.setItem(IND_KEY,JSON.stringify(rooms));}catch(e){showToast("Couldn’t save — storage is full or blocked");}}
+function indRoom(id){var r=indLoad();for(var i=0;i<r.length;i++)if(r[i].id===id)return r[i];return null;}
+function indPut(room){var r=indLoad(),f=false;for(var i=0;i<r.length;i++)if(r[i].id===room.id){r[i]=room;f=true;}if(!f)r.push(room);indSave(r);}
+function indSelId(){var id=null;try{id=localStorage.getItem(IND_SEL);}catch(e){}var r=indLoad();if(id&&indRoom(id))return id;return r.length?r[0].id:null;}
+function indSetSel(id){try{localStorage.setItem(IND_SEL,id);}catch(e){}}
+// Day limits start from Preferences (kept to sensible indoor values); sleep limits from Sleep comfort
+function indNewRoom(type){
+  var lo=Math.max(16,Math.min(21,_tlo||18)),hi=Math.max(lo+3,Math.min(27,_thi||25));
+  return{id:"r"+Date.now().toString(36),name:IND_TYPES[type]||"Room",type:type,win:true,eq:{},
+    day:{on:type!=="bedroom",lo:lo,hi:hi},
+    sleep:{on:type==="bedroom",lo:SLEEP_TLO,hi:SLEEP_THI},readings:[]};
+}
+
+// ── Home forecast ──────────────────────────────────────────────────────────
+// Rooms are at home: the default location (⌂) if one is set, else the place on screen.
+var _indFC=null,_indFCAt=0,_indFCKey="";
+function indHome(){
+  try{var d=JSON.parse(localStorage.getItem("default_loc")||"null");if(d&&d.lat!=null)return{lat:+d.lat,lon:+d.lon,label:(d.label||"Home").split(",")[0],home:true};}catch(e){}
+  if(window._currentLat!=null)return{lat:window._currentLat,lon:window._currentLon,label:(window._currentLabel||"this place").split(",")[0],home:false};
+  return null;
+}
+function indForecast(){
+  var h=indHome();if(!h)return Promise.reject(new Error("nohome"));
+  var fc=window._FC;
+  if(fc&&window._currentLat!=null&&haversineKm(h.lat,h.lon,window._currentLat,window._currentLon)<5)return Promise.resolve({fc:fc,aq:window._AQ,home:h});
+  var key=h.lat.toFixed(2)+","+h.lon.toFixed(2);
+  if(_indFC&&_indFCKey===key&&Date.now()-_indFCAt<30*60000)return Promise.resolve({fc:_indFC,aq:null,home:h});
+  return getForecast(h.lat,h.lon,"temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_gusts_10m,weather_code").then(function(d){
+    _indFC=d;_indFCAt=Date.now();_indFCKey=key;return{fc:d,aq:null,home:h};
+  });
+}
+// Outside temperature eased with time constant tau hours, up to forecast hour i
+function indEma(T,i,tau){
+  var k=1-Math.exp(-1/tau),s=Math.max(0,i-Math.round(tau*6)),r=null;
+  for(var j=s;j<=i;j++){var v=T[j];if(v==null)continue;r=r==null?v:r+(v-r)*k;}
+  return r;
+}
+
+// ── Learning ───────────────────────────────────────────────────────────────
+// Closed-up readings: for each tau, fit tin = a + b·ema; b is ridge-pulled towards the typical
+// value (worth about two readings' spread), and the tau with the smallest error wins.
+function indModel(room){
+  var R=room.readings||[],cl=R.filter(function(x){return x.st==="closed"&&x.e;}),wn=R.filter(function(x){return x.st==="window"&&x.e;});
+  var m={tau:IND_DEF.tau,b:IND_DEF.b,a:IND_DEF.eq20-IND_DEF.b*20,tauW:IND_DEF.tauW,c:IND_DEF.c,n:cl.length,nW:wn.length,rmse:null,learned:false};
+  if(cl.length>=1&&cl.length<4){
+    // Too few to learn the shape: keep the typical lag and swing, shift the level to fit
+    var off=0;cl.forEach(function(x){off+=x.tin-(m.a+m.b*x.e[m.tau]);});m.a+=off/cl.length;m.learned=true;
+  }else if(cl.length>=4){
+    var best=null;
+    IND_TAUS.forEach(function(tau){
+      var xs=cl.map(function(x){return x.e[tau];}),ys=cl.map(function(x){return x.tin;}),n=xs.length;
+      if(xs.some(function(v){return v==null;}))return;
+      var mx=xs.reduce(function(s,v){return s+v;},0)/n,my=ys.reduce(function(s,v){return s+v;},0)/n,sxx=0,sxy=0;
+      for(var i=0;i<n;i++){sxx+=(xs[i]-mx)*(xs[i]-mx);sxy+=(xs[i]-mx)*(ys[i]-my);}
+      var lam=50,b=Math.max(0.03,Math.min(1,(sxy+lam*IND_DEF.b)/(sxx+lam))),a=my-b*mx,se=0;
+      for(i=0;i<n;i++){var r=ys[i]-(a+b*xs[i]);se+=r*r;}
+      var rmse=Math.sqrt(se/n);
+      if(!best||rmse<best.rmse-0.02)best={tau:tau,a:a,b:b,rmse:rmse};
+    });
+    if(best){m.tau=best.tau;m.a=best.a;m.b=best.b;m.rmse=best.rmse;m.learned=true;}
+  }
+  if(wn.length){
+    var bw=null;
+    IND_TAUW.forEach(function(tw){
+      var c=0,n=0;wn.forEach(function(x){if(x.e[tw]!=null){c+=x.tin-x.e[tw];n++;}});if(!n)return;c/=n;
+      var se=0;wn.forEach(function(x){if(x.e[tw]!=null){var r=x.tin-x.e[tw]-c;se+=r*r;}});
+      if(!bw||se<bw.se)bw={tauW:tw,c:Math.max(-2,Math.min(5,c)),se:se};
+    });
+    if(bw){m.tauW=bw.tauW;m.c=bw.c;}
+  }
+  return m;
+}
+
+// ── Planning ───────────────────────────────────────────────────────────────
+// The range a room should be in at a forecast hour: sleeping limits during sleep hours,
+// day limits otherwise, or null when nobody needs it then
+function indBand(room,timeStr){
+  var mn=fcMin(timeStr),asleep=mn!=null&&(SLEEP_FROM<SLEEP_TO?(mn>=SLEEP_FROM&&mn<SLEEP_TO):(mn>=SLEEP_FROM||mn<SLEEP_TO));
+  if(asleep)return room.sleep&&room.sleep.on?{lo:room.sleep.lo,hi:room.sleep.hi,sleep:true}:null;
+  return room.day&&room.day.on?{lo:room.day.lo,hi:room.day.hi,sleep:false}:null;
+}
+function indHas(room,k){return!!(room.eq&&room.eq[k]);}
+function indCanCool(room){return indHas(room,"rcac")||indHas(room,"portable");}
+function indHeaters(room){
+  var h=[];
+  if(indHas(room,"rcac"))h.push("rcac");
+  if(indHas(room,"portable")&&indHas(room,"portableHeat"))h.push("portableHeat");
+  if(indHas(room,"heater"))h.push("heater");
+  if(indHas(room,"wood"))h.push("wood");
+  if(indHas(room,"fire"))h.push("fire");
+  return h;
+}
+// Whether the windows can sensibly be open this hour, and why not
+function indWinOk(fc,aq,i,cooling){
+  var H=fc.hourly,why=null;
+  if((H.precipitation||[])[i]>=0.2||((H.weather_code||[])[i]>=51))why="rain";
+  else if((H.wind_gusts_10m||[])[i]>=60||(H.wind_speed_10m||[])[i]>=40)why="wind";
+  else if(cooling&&(H.dew_point_2m||[])[i]>20)why="humid";
+  if(!why&&aq&&aq.hourly&&aq.hourly.us_aqi){
+    var t=H.time[i],k=aq.hourly.time.indexOf(t);
+    if(k>=0&&aq.hourly.us_aqi[k]>100)why="smoke";
+  }
+  return why;
+}
+function indPlan(room,fc,aq){
+  var m=indModel(room),H=fc.hourly,T=H.temperature_2m,i0=fcNowIdx(fc);
+  if(i0<0)return null;
+  var kC=1-Math.exp(-1/m.tau),kW=1-Math.exp(-1/m.tauW),N=Math.min(36,T.length-1-i0);
+  // Where the room starts: a recent reading, carried forward as closed-up, or the closed-up model
+  var R=m.a+m.b*indEma(T,i0,m.tau),from="model",last=(room.readings||[]).slice(-1)[0];
+  if(last&&Date.now()-last.t<3*3600000){R=last.tin;from="reading";}
+  var hours=[],Rc=R;
+  for(var s=0;s<=N;s++){
+    var i=i0+s,out=T[i];if(out==null)break;
+    var band=indBand(room,H.time[i]),aim=band;
+    if(!aim)for(var j=1;j<=6&&i+j<T.length;j++){aim=indBand(room,H.time[i+j]);if(aim)break;}
+    var C=R+(m.a+m.b*out-R)*kC,W=R+(out+m.c-R)*kW,act="closed",note=null;
+    var prevAct=hours.length?hours[hours.length-1].act:null,eqm=m.a+m.b*out;
+    Rc=Rc+(m.a+m.b*out-Rc)*kC;
+    if(room.win&&aim&&!(prevAct==="cool"&&band&&band.sleep&&eqm>band.hi-0.5)){
+      var cost=function(x){var d=x>aim.hi?x-aim.hi:x<aim.lo?aim.lo-x:0;return d+0.05*Math.abs(x-(aim.lo+aim.hi)/2);};
+      var why=indWinOk(fc,aq,i,W<C);
+      if(cost(W)<cost(C)-0.05){if(why)note=why;else act="window";}
+    }
+    var Rn=act==="window"?W:C;
+    // What's left for the equipment, in hours someone needs the room
+    if(band&&prevAct==="cool"&&act!=="window"&&eqm>band.hi-0.5&&Rn>band.hi-0.6){act="cool";Rn=band.hi-0.5;}
+    else if(band&&prevAct==="heat"&&act!=="window"&&eqm<band.lo+0.5&&Rn<band.lo+0.6){act="heat";Rn=band.lo+0.5;}
+    else if(band&&Rn>band.hi+0.3){
+      var dp=(H.dew_point_2m||[])[i];
+      if(indCanCool(room)){act="cool";Rn=band.hi-0.5;}
+      else if(indHas(room,"evap")&&dp!=null&&dp<15){act="evap";Rn=Math.max(band.hi-1,Rn-5);}
+      else if(indHas(room,"fan")&&Rn<=band.hi+2.5){act="fan";}
+      else act="hot";
+    }else if(band&&Rn<band.lo-0.3){
+      act=indHeaters(room).length?"heat":"cold";
+      if(act==="heat")Rn=band.lo+0.5;
+    }
+    hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note});
+    R=Rn;
+  }
+  return{m:m,hours:hours,from:from,last:last};
+}
+// Consecutive hours with the same action, as periods
+function indPeriods(hours,act,gap){
+  var p=[],cur=null,g=gap==null?2:gap;
+  hours.forEach(function(h,k){
+    if(h.act!==act)return;
+    if(cur&&k-cur.e-1<=g)cur.e=k;else{cur={s:k,e:k};p.push(cur);}
+  });
+  return p;
+}
+// "3pm", "3pm tomorrow", "3pm Thu"; midnight belongs to the evening before it
+function indHr(fc,i){
+  var T=fc.hourly.time;i=Math.max(0,Math.min(T.length-1,i));
+  var lab=fcHourLabel(fc,i),n=fcNowIdx(fc),d0=Date.parse(T[Math.max(0,n)].slice(0,10)),d=Date.parse(T[i].slice(0,10));
+  var diff=Math.round((d-d0)/864e5)-(parseInt(T[i].slice(11,13),10)===0?1:0);
+  if(diff<=0)return lab;
+  if(diff===1)return lab+" tomorrow";
+  return lab+" "+new Date(d-(parseInt(T[i].slice(11,13),10)===0?864e5:0)).toLocaleDateString("en-AU",{weekday:"short",timeZone:"UTC"});
+}
+function indDeg(c){return String(Math.round(toDisp(c))).replace("-","−")+"°";}
+function indDeg1(c){return String(toDisp(c).toFixed(1)).replace("-","−")+unitSym();}
+// Which heater to suggest for a cold spell: wood for long cold evenings and nights, reverse
+// cycle for short top-ups, the open fire only when there's nothing else
+function indPickHeat(room,hrs,minOut){
+  var h=indHeaters(room);if(!h.length)return null;
+  var long=hrs>=4&&minOut<12;
+  if(long&&h.indexOf("wood")>=0)return"wood";
+  if(h.indexOf("rcac")>=0)return"rcac";
+  if(h.indexOf("portableHeat")>=0)return"portableHeat";
+  if(h.indexOf("heater")>=0)return"heater";
+  if(h.indexOf("wood")>=0)return"wood";
+  return"fire";
+}
+function indAdvice(room,plan,fc){
+  var H=plan.hours,out=[],addH=function(n,ms){return indHr(fc,Math.max(H[0].i,H[n].i-Math.round(ms)));};
+  var seen={},cur=0,line=function(icon,head,body,col,short){
+    var kind=icon+col;out.push({icon:icon,head:head,body:seen[kind]&&short!=null?short:body,col:col,k:cur});seen[kind]=1;};
+  // Windows
+  indPeriods(H,"window",0).forEach(function(p){cur=p.s;
+    var a=H[p.s],b=H[p.e],lo=Math.min.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.out;}));
+    var cool=a.out<a.R;
+    line("🪟",(p.s===0?"Open the windows now":"Open the windows from "+indHr(fc,a.i))+" until "+indHr(fc,b.i+1),
+      cool?"Outside drops to "+indDeg(lo)+", cooler than the room. Close up by "+indHr(fc,b.i+1)+" to keep the cool in."
+          :"Outside is warmer than the room then — let it in, and close up again by "+indHr(fc,b.i+1)+".","#2a8fb4");
+  });
+  // Shut when it's hotter outside, if the windows aren't the advice right now
+  cur=0;
+  if(room.win&&H[0].act!=="window"&&H[0].out>H[0].R+1&&H[0].band){
+    var k=0;while(k<H.length&&H[k].out>H[k].R)k++;
+    line("🚪","Keep the windows and blinds shut"+(k<H.length?" until "+indHr(fc,H[Math.min(k,H.length-1)].i):""),"It’s "+indDeg(H[0].out)+" outside, warmer than the room.","#7a7000");
+  }
+  // Windows wanted but the weather said no
+  var blocked=H.filter(function(h){return h.note;});
+  if(blocked.length&&!indPeriods(H,"window",0).length){cur=H.indexOf(blocked[0]);
+    var w={rain:"it’s due to rain",wind:"it’s too windy",humid:"the outside air is humid",smoke:"the air quality is poor"}[blocked[0].note];
+    line("🪟","Opening up would help from "+indHr(fc,blocked[0].i)+", but "+w,"Keep the windows shut then.","#7a7000");
+  }
+  // Cooling
+  indPeriods(H,"cool").forEach(function(p){cur=p.s;
+    var lead=p.s>0&&H[p.s-1].act==="closed";
+    var seg=H.slice(p.s,p.e+1),pk=Math.max.apply(null,seg.map(function(h){return h.Rc;})),lim=seg[0].band.hi;
+    var nm=indHas(room,"rcac")?"air conditioner":"portable air conditioner";
+    var why="Without it the room would reach about "+indDeg(pk)+", over your "+indDeg(lim)+(seg[0].band.sleep?" for sleeping":"")+".";
+    line("❄️","Run the "+nm+" from "+(p.s===0?"now":lead?addH(p.s,1):indHr(fc,H[p.s].i))+" to "+indHr(fc,H[p.e].i+1),
+      why+(lead?" Starting an hour early lets it pre-cool, which uses less power than catching up.":"")
+      +(indHas(room,"portable")&&!indHas(room,"rcac")?" Seal the window around the vent hose and keep the door shut.":""),"#2a7fb4",why);
+  });
+  indPeriods(H,"evap").forEach(function(p){cur=p.s;
+    line("💧","Evaporative cooler from "+(p.s===0?"now":indHr(fc,H[p.s].i))+" to "+indHr(fc,H[p.e].i+1),"The air is dry enough for it to work well. Leave a window or door open a little so it can push air through.","#2a7fb4");
+  });
+  indPeriods(H,"fan").forEach(function(p){cur=p.s;
+    line("🌀","Fan on from "+(p.s===0?"now":indHr(fc,H[p.s].i))+" to "+indHr(fc,H[p.e].i+1),"The room runs a little over your limit, about "+indDeg(Math.max.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.Rn;})))+". Moving air makes that feel a couple of degrees cooler.","#2a7fb4");
+  });
+  indPeriods(H,"hot").forEach(function(p){cur=p.s;
+    line("🥵","Too warm from "+indHr(fc,H[p.s].i)+" to "+indHr(fc,H[p.e].i+1),"The room is heading for about "+indDeg(Math.max.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.Rn;})))+", and there’s no cooling set up for it. Keep blinds shut during the day.","#b05010");
+  });
+  // Heating
+  indPeriods(H,"heat",4).forEach(function(p){cur=p.s;
+    var seg=H.slice(p.s,p.e+1),lowR=Math.min.apply(null,seg.map(function(h){return h.Rc;})),minOut=Math.min.apply(null,seg.map(function(h){return h.out;}));
+    var dev=indPickHeat(room,seg.length,minOut),E=IND_EQ[dev],lim=seg[0].band.lo,start=p.s===0?"now":addH(p.s,E.lead);
+    var head,body="Without it the room would drop to about "+indDeg(lowR)+", under your "+indDeg(lim)+(seg[0].band.sleep?" for sleeping":"")+".";
+    if(dev==="wood"){head=(p.s===0?"Light the wood heater now":"Light the wood heater by "+start)+" — cold until "+indHr(fc,H[p.e].i+1);
+      body+=" It takes an hour or two to warm the room"+(indHas(room,"woodFan")?"; run its fan to spread the heat.":".");}
+    else if(dev==="fire"){head=(p.s===0?"Light the fire now":"Light the fire by "+start)+" — cold until "+indHr(fc,H[p.e].i+1);
+      body+=" An open fire mostly warms the area in front of it and draws cold air in elsewhere, so close doors to other rooms.";}
+    else{var nm=dev==="rcac"?"Air conditioner on heat":dev==="portableHeat"?"Portable unit on heat":"Heater";
+      head=nm+" from "+start+" to "+indHr(fc,H[p.e].i+1);
+      if(dev==="rcac"&&indHas(room,"wood")&&seg.length<4)body+=" Reverse cycle suits a short top-up like this; for a long cold evening the wood heater is better value.";}
+    line(E.e||"🔥",head,body,"#b05010","Without it the room would drop to about "+indDeg(lowR)+".");
+  });
+  indPeriods(H,"cold").forEach(function(p){cur=p.s;
+    line("🥶","Cold from "+indHr(fc,H[p.s].i)+" to "+indHr(fc,H[p.e].i+1),"The room is heading for about "+indDeg(Math.min.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.Rn;})))+", and there’s no heating set up for it. Extra layers and bedding.","#2a6fb4");
+  });
+  out.sort(function(x,y){return x.k-y.k;});
+  out.forEach(function(o){o.head=o.head.replace(/from (\S+) (tomorrow|\w{3}) (to|until) (\S+) \2$/,"$2 from $1 $3 $4");});
+  if(!out.length){
+    var rs=H.filter(function(h){return h.band;}).map(function(h){return h.Rn;});
+    line("✅","Nothing needed for the next "+Math.round(H.length)+" hours",rs.length?"The room should stay between "+indDeg(Math.min.apply(null,rs))+" and "+indDeg(Math.max.apply(null,rs))+", inside your range.":"No hours set for this room in that time.","#1a7a3a");
+  }
+  return out;
+}
+
+// ── Chart: next 36 hours ───────────────────────────────────────────────────
+function indChart(plan,fc){
+  var H=plan.hours;if(H.length<3)return"";
+  var W=320,Ht=120,pl=26,pr=6,pt=8,pb=22,vals=[];
+  H.forEach(function(h){vals.push(h.Rn,h.Rc,h.out);if(h.band)vals.push(h.band.lo,h.band.hi);});
+  var lo=Math.floor(Math.min.apply(null,vals))-1,hi=Math.ceil(Math.max.apply(null,vals))+1;
+  var x=function(k){return pl+(W-pl-pr)*k/(H.length-1);},y=function(v){return pt+(Ht-pt-pb)*(hi-v)/(hi-lo);};
+  var s="<svg viewBox='0 0 "+W+" "+Ht+"' class='ind-chart' role='img' aria-label='Room temperature, next 36 hours'>";
+  // range shading
+  H.forEach(function(h,k){if(!h.band||k===H.length-1)return;
+    s+="<rect x='"+x(k).toFixed(1)+"' y='"+y(h.band.hi).toFixed(1)+"' width='"+(x(k+1)-x(k)).toFixed(1)+"' height='"+(y(h.band.lo)-y(h.band.hi)).toFixed(1)+"' fill='"+(h.band.sleep?"rgba(90,110,220,0.14)":"rgba(40,160,90,0.14)")+"'/>";});
+  // action marks along the bottom
+  var col={window:"#2a8fb4",cool:"#2a7fb4",evap:"#2a7fb4",fan:"#5aa0c8",heat:"#d06020",hot:"#c03020",cold:"#3060c0"};
+  H.forEach(function(h,k){if(!col[h.act]||k===H.length-1)return;s+="<rect x='"+x(k).toFixed(1)+"' y='"+(Ht-pb+3)+"' width='"+(x(k+1)-x(k)).toFixed(1)+"' height='4' rx='1' fill='"+col[h.act]+"'/>";});
+  // grid and labels
+  for(var v=Math.ceil(lo/5)*5;v<=hi;v+=5)s+="<line x1='"+pl+"' x2='"+(W-pr)+"' y1='"+y(v).toFixed(1)+"' y2='"+y(v).toFixed(1)+"' class='gl'/><text x='"+(pl-3)+"' y='"+(y(v)+3).toFixed(1)+"' class='tk' text-anchor='end'>"+indDeg(v)+"</text>";
+  H.forEach(function(h,k){var hr=parseInt(h.t.slice(11,13),10);if(hr%6===0)s+="<text x='"+x(k).toFixed(1)+"' y='"+(Ht-4)+"' class='tk' text-anchor='middle'>"+(hr===0?"12am":hr===12?"12pm":fcHourLabel(fc,h.i))+"</text>";});
+  var path=function(key,cls){return"<path d='"+H.map(function(h,k){return(k?"L":"M")+x(k).toFixed(1)+" "+y(h[key]).toFixed(1);}).join("")+"' class='"+cls+"'/>";};
+  s+=path("out","ind-out")+path("Rc","ind-rc")+path("Rn","ind-rn");
+  return s+"</svg><div class='ind-key'><span><i class='k-rn'></i>Room, following the advice</span><span><i class='k-rc'></i>Left closed up</span><span><i class='k-out'></i>Outside</span><span><i class='k-day'></i>Day range</span><span><i class='k-sl'></i>Sleeping range</span></div>";
+}
+
+// ── Popup ──────────────────────────────────────────────────────────────────
+var IND_ST={closed:"Closed up",window:"Window open",cool:"Air con cooling",heat:"Heating on"};
+function openIndoors(){
+  document.querySelector("#pop-ov .pop").classList.add("pop-wide");
+  document.getElementById("pop-ttl").textContent="Indoors 🏠";
+  document.getElementById("pop-ov").classList.add("open");
+  indRender();
+}
+function indRender(msg){
+  var body=document.getElementById("pop-body"),rooms=indLoad(),id=indSelId();
+  if(!rooms.length){indEdit(null);return;}
+  var room=indRoom(id),tabs="<div class='ind-tabs'>"+rooms.map(function(r){return"<button class='ind-tab"+(r.id===id?" on":"")+"' onclick='indSetSel(\""+r.id+"\");indRender()'>"+indEsc(r.name)+"</button>";}).join("")
+    +"<button class='ind-tab add' onclick='indEdit(null)' aria-label='Add a room'>+ Room</button></div>";
+  body.innerHTML="<div class='washing-reason ind'>"+tabs+"<div class='ind-load'>Working out the next 36 hours…</div></div>";
+  indForecast().then(function(r){
+    if(document.getElementById("pop-ttl").textContent.indexOf("Indoors")!==0)return;
+    var plan=indPlan(room,r.fc,r.aq);
+    if(!plan||!plan.hours.length){body.innerHTML="<div class='washing-reason ind'>"+tabs+"<div class='ind-load'>The forecast doesn’t reach far enough ahead to plan.</div></div>";return;}
+    var m=plan.m,adv=indAdvice(room,plan,r.fc),now=plan.hours[0];
+    var startTxt=plan.from==="reading"?"measured "+indAgo(plan.last.t):"estimated";
+    var html="<div class='washing-reason ind'>"+tabs
+      +(msg?"<div class='ind-msg'>"+msg+"</div>":"")
+      +"<div class='ind-now'><div><div class='ind-now-v'>"+indDeg1(now.R)+"</div><div class='ind-now-s'>"+indEsc(room.name)+" now, "+startTxt+"</div></div>"
+      +"<div class='ind-now-o'>"+indDeg1(now.out)+"<span>outside"+(r.home.home?"":" here")+"</span></div></div>"
+      +adv.map(function(a){return"<div class='ind-adv' style='border-color:"+hzRgba(a.col,0.45)+";background:"+hzRgba(a.col,0.08)+"'><div class='ind-adv-h' style='color:"+a.col+"'>"+a.icon+" "+a.head+"</div><div class='ind-adv-b'>"+a.body+"</div></div>";}).join("")
+      +indChart(plan,r.fc)
+      +"<div class='ind-sec'>Log a reading</div>"+indLogForm()
+      +"<div class='ind-model'>"+indModelText(room,m,r.home)+"</div>"
+      +"<div class='ind-actions'><button class='share-btn' onclick='indEdit(\""+room.id+"\")'>Edit room</button>"+((room.readings||[]).length?"<button class='share-btn' onclick='indHistory(\""+room.id+"\")'>Readings ("+room.readings.length+")</button>":"")+"</div>"
+      +"</div>";
+    body.innerHTML=html;
+  }).catch(function(e){
+    body.innerHTML="<div class='washing-reason ind'>"+tabs+"<div class='ind-load'>"+(e&&e.message==="nohome"?"Load your home or set it as your default location (⌂) first — Indoors uses its forecast.":"Couldn’t get the forecast for home. Try again in a few minutes.")+"</div></div>";
+  });
+}
+function indEsc(s){return String(s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c];});}
+function indAgo(t){var m=Math.round((Date.now()-t)/60000);return m<2?"just now":m<60?m+" min ago":Math.round(m/60)+" h ago";}
+function indLogForm(){
+  return"<div class='ind-log'><div class='ind-row'><label for='ind-t'>Room temperature</label><input type='number' id='ind-t' step='0.1' inputmode='decimal'/><span class='unit'>"+unitSym()+"</span></div>"
+    +"<div class='ind-row'><label for='ind-rh'>Humidity (optional)</label><input type='number' id='ind-rh' step='1' min='1' max='100' inputmode='numeric'/><span class='unit'>%</span></div>"
+    +"<div class='ind-st' role='radiogroup' aria-label='How the room has been for the last hour or two'>"
+    +Object.keys(IND_ST).map(function(k,i){return"<label><input type='radio' name='ind-st' value='"+k+"'"+(i===0?" checked":"")+"/>"+IND_ST[k]+"</label>";}).join("")+"</div>"
+    +"<div class='ind-hint'>Choose how the room has been for the last hour or two. Readings with it closed up teach the most.</div>"
+    +"<button class='btn btn-p' style='width:100%' onclick='indLog()'>Save reading</button></div>";
+}
+function indModelText(room,m,home){
+  var n=(room.readings||[]).length,lag=m.tau>=9?"slowly":m.tau>=4?"steadily":"quickly";
+  var src="Outside temperatures are for "+indEsc(home.label)+(home.home?" (your default location).":" — set home as your default location (⌂) so this always uses home.");
+  if(!m.learned)return"<b>Using typical house figures.</b> Log a few readings with the room closed up — at different times of day — and it will learn how this room follows the weather. "+src;
+  if(m.n<4)return"<b>Learning:</b> "+m.n+" closed-up reading"+(m.n>1?"s":"")+" so far. The level is fitted; a few more at different times of day will teach it how fast the room follows outside. "+src;
+  return"<b>Learned from "+m.n+" closed-up readings</b>"+(m.nW?" and "+m.nW+" with the window open":"")+". Closed up, this room takes in about "+Math.round(m.b*100)+"% of the outside swing and follows it "+lag+" (about "+m.tau+" hours behind). Predictions have been within about ±"+(useFahrenheit?(m.rmse*1.8).toFixed(1):m.rmse.toFixed(1))+"°. "+src;
+}
+function indLog(){
+  var id=indSelId(),room=indRoom(id);if(!room)return;
+  var tv=parseFloat(document.getElementById("ind-t").value),rh=parseFloat(document.getElementById("ind-rh").value);
+  if(isNaN(tv)){showToast("Type the room temperature first");return;}
+  var tin=useFahrenheit?fromDisp(tv):tv;
+  if(tin<-5||tin>50){showToast("That temperature looks wrong");return;}
+  var st=(document.querySelector("input[name=ind-st]:checked")||{}).value||"closed";
+  indForecast().then(function(r){
+    var T=r.fc.hourly.temperature_2m,i=fcNowIdx(r.fc),e=null;
+    if(i>=0){e={};IND_TAUS.concat(IND_TAUW).forEach(function(tau){e[tau]=indEma(T,i,tau);});}
+    return{e:e,out:i>=0?T[i]:null};
+  },function(){return{e:null,out:null};}).then(function(o){
+    room=indRoom(id);if(!room)return;
+    room.readings=(room.readings||[]).concat([{t:Date.now(),tin:Math.round(tin*10)/10,rh:isNaN(rh)?null:Math.round(rh),st:st,out:o.out,e:o.e}]).slice(-IND_MAX);
+    indPut(room);
+    indRender(o.e?"Saved. "+(st==="closed"?"Closed-up readings teach it the most.":st==="window"?"Window readings teach it how fast the room follows outside air.":"Kept for your history; readings with heating or cooling on aren’t used for learning."):"Saved, but the forecast wasn’t available, so this one can’t be used for learning.");
+  });
+}
+function indHistory(id){
+  var room=indRoom(id);if(!room)return;
+  var R=(room.readings||[]).slice().reverse();
+  document.getElementById("pop-body").innerHTML="<div class='washing-reason ind'><div class='ind-sec' style='margin-top:0'>"+indEsc(room.name)+": readings</div>"
+    +"<table class='ind-hist'><thead><tr><th>When</th><th>Room</th><th>Out</th><th>State</th><th></th></tr></thead><tbody>"
+    +R.map(function(x){return"<tr><td>"+new Date(x.t).toLocaleString("en-AU",{weekday:"short",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})+"</td><td>"+indDeg1(x.tin)+(x.rh!=null?"<br><small>"+x.rh+"%</small>":"")+"</td><td>"+(x.out!=null?indDeg(x.out):"—")+"</td><td>"+IND_ST[x.st]+"</td><td><button class='star-item-del' aria-label='Delete reading' onclick='indDelReading(\""+id+"\","+x.t+")'>&#10005;</button></td></tr>";}).join("")
+    +"</tbody></table><div class='ind-actions'><button class='share-btn' onclick='indRender()'>← Back</button></div></div>";
+}
+function indDelReading(id,t){var room=indRoom(id);if(!room)return;room.readings=room.readings.filter(function(x){return x.t!==t;});indPut(room);indHistory(id);}
+
+// ── Room setup ─────────────────────────────────────────────────────────────
+function indEdit(id){
+  document.querySelector("#pop-ov .pop").classList.add("pop-wide");
+  var room=id?indRoom(id):null,isNew=!room;
+  if(!room)room=indNewRoom(indLoad().length?"living":"bedroom");
+  window._indEdit=room;
+  var u=unitSym(),dv=function(c){return Math.round(toDisp(c));};
+  var eq=Object.keys(IND_EQ).map(function(k){var E=IND_EQ[k];
+    return"<label class='ind-eq"+(E.sub?" sub":"")+"' data-sub='"+(E.sub||"")+"'"+(E.sub&&!indHas(room,E.sub)?" style='display:none'":"")+"><input type='checkbox' id='ind-eq-"+k+"'"+(indHas(room,k)?" checked":"")+" onchange='indEqSub()'/>"+E.n+"</label>";}).join("");
+  var band=function(key,title,sub){var b=room[key];
+    return"<div class='ind-band'><label class='ind-eq'><input type='checkbox' id='ind-"+key+"-on'"+(b.on?" checked":"")+"/><b>"+title+"</b></label><div class='ind-hint'>"+sub+"</div>"
+      +"<div class='ind-row'><label>From</label><input type='number' id='ind-"+key+"-lo' value='"+dv(b.lo)+"' step='1'/><span class='unit'>"+u+"</span><label style='flex:0 0 auto;margin-left:6px'>to</label><input type='number' id='ind-"+key+"-hi' value='"+dv(b.hi)+"' step='1'/><span class='unit'>"+u+"</span></div></div>";};
+  document.getElementById("pop-ttl").textContent="Indoors 🏠";
+  document.getElementById("pop-body").innerHTML="<div class='washing-reason ind'>"
+    +"<div class='ind-sec' style='margin-top:0'>"+(isNew?"Add a room":"Edit "+indEsc(room.name))+"</div>"
+    +(isNew&&!indLoad().length?"<div class='ind-hint' style='margin-bottom:8px'>Set up the room you’d like advice for. You can add more rooms later.</div>":"")
+    +"<div class='ind-row'><label for='ind-name'>Name</label><input type='text' id='ind-name' value='"+indEsc(room.name)+"' maxlength='30'/></div>"
+    +"<div class='ind-row'><label for='ind-type'>Type</label><select id='ind-type' onchange='indTypeChange()'>"+Object.keys(IND_TYPES).map(function(k){return"<option value='"+k+"'"+(room.type===k?" selected":"")+">"+IND_TYPES[k]+"</option>";}).join("")+"</select></div>"
+    +"<label class='ind-eq'><input type='checkbox' id='ind-win'"+(room.win?" checked":"")+"/>Windows can be opened</label>"
+    +"<div class='ind-sec'>Heating and cooling</div>"+eq
+    +"<div class='ind-sec'>Comfortable range</div>"
+    +band("day","Daytime","Outside your sleep hours.")
+    +band("sleep","Sleeping","During your sleep hours, "+sleepFmt(SLEEP_FROM)+" – "+sleepFmt(SLEEP_TO)+" (set in Preferences, Sleep comfort).")
+    +"<button class='btn btn-p' style='width:100%;margin-top:10px' onclick='indSaveRoom("+(isNew?"true":"false")+")'>"+(isNew?"Add room":"Save")+"</button>"
+    +"<div class='ind-actions'>"+(indLoad().length?"<button class='share-btn' onclick='indRender()'>Cancel</button>":"")+(isNew?"":"<button class='share-btn' style='color:#c03020' onclick='indDelRoom(\""+room.id+"\")'>Delete room</button>")+"</div>"
+    +"</div>";
+  document.getElementById("pop-ov").classList.add("open");
+}
+function indEqSub(){
+  document.querySelectorAll(".ind-eq.sub").forEach(function(el){
+    var on=document.getElementById("ind-eq-"+el.getAttribute("data-sub")).checked;
+    el.style.display=on?"":"none";if(!on)el.querySelector("input").checked=false;
+  });
+}
+function indTypeChange(){
+  var t=document.getElementById("ind-type").value,n=document.getElementById("ind-name");
+  var isDefault=Object.keys(IND_TYPES).some(function(k){return IND_TYPES[k]===n.value;});
+  if(isDefault||!n.value.trim())n.value=IND_TYPES[t];
+  document.getElementById("ind-sleep-on").checked=t==="bedroom";
+  document.getElementById("ind-day-on").checked=t!=="bedroom";
+}
+function indSaveRoom(isNew){
+  var room=window._indEdit;if(!room)return;
+  var g=function(id){return document.getElementById(id);},num=function(id){var v=parseFloat(g(id).value);return isNaN(v)?null:Math.round((useFahrenheit?fromDisp(v):v)*2)/2;};
+  room.name=(g("ind-name").value||"").trim()||IND_TYPES[g("ind-type").value];
+  room.type=g("ind-type").value;room.win=g("ind-win").checked;room.eq={};
+  Object.keys(IND_EQ).forEach(function(k){if(g("ind-eq-"+k).checked)room.eq[k]=true;});
+  var bad=false;
+  ["day","sleep"].forEach(function(key){
+    var lo=num("ind-"+key+"-lo"),hi=num("ind-"+key+"-hi");
+    if(lo==null||hi==null||lo>=hi-1)bad=true;
+    else{room[key].lo=lo;room[key].hi=hi;}
+    room[key].on=g("ind-"+key+"-on").checked;
+  });
+  if(bad){showToast("Each range needs a lower and a higher temperature");return;}
+  indPut(room);indSetSel(room.id);window._indEdit=null;
+  indRender(isNew?"Room added. Log a reading whenever you can — it learns from each one.":"Saved.");
+}
+function indDelRoom(id){
+  if(!confirm("Delete this room and all its readings?"))return;
+  indSave(indLoad().filter(function(r){return r.id!==id;}));
+  try{localStorage.removeItem(IND_SEL);}catch(e){}
+  if(indLoad().length)indRender();else closePop();
+}
