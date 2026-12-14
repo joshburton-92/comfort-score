@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
-<link rel="stylesheet" href="app.css?v=10"/>
+<link rel="stylesheet" href="app.css?v=11"/>
 </head>
 <body class="view-forecast">
 <div class="app">
@@ -88,6 +88,7 @@
         <div class="action-btns">
           <button class="action-btn" id="washing-btn" onclick="checkWashing()"><span class="action-btn-icon">&#129531;</span>Washing</button>
           <button class="action-btn" id="clothing-btn" onclick="checkWhatToWear()"><span class="action-btn-icon">&#128085;</span>What to wear</button>
+          <button class="action-btn" id="indoors-btn" onclick="openIndoors()"><span class="action-btn-icon">&#127968;</span>Indoors</button>
           <button class="action-btn" id="world-btn" onclick="openWorldCheck()"><span class="action-btn-icon">&#127758;</span>World</button>
         </div>
       </div>
@@ -546,11 +547,12 @@
   </div>
 </div>
 
-<script src="js/core.js?v=6" defer></script>
+<script src="js/core.js?v=7" defer></script>
 <script src="js/hazards.js?v=3" defer></script>
 <script src="js/app.js?v=8" defer></script>
 <script src="js/forecast.js?v=4" defer></script>
 <script src="js/climate.js?v=7" defer></script>
+<script src="js/indoors.js?v=1" defer></script>
 <script src="js/init.js?v=4" defer></script>
 </body>
 </html>
