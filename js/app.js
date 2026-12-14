@@ -64,6 +64,7 @@ function openSettings(){
   dismissSetHint();
   _setFrom=document.activeElement;
   document.getElementById("set-ov").classList.add("open");
+  if(typeof syncCardRender==="function")syncCardRender();
   document.getElementById("set-body").scrollTop=0;
   var x=document.getElementById("set-x");if(x)x.focus({preventScroll:true});
 }
@@ -103,7 +104,7 @@ function dismissSetHint(){
 // Everything is kept on this device only, and a phone can clear a site's storage. A backup
 // code holds every setting (not saved forecasts or other caches) as one line of text, to keep
 // in Notes, restore after a reset or copy to another device.
-var BACKUP_SKIP=/^(fc_store|gdacs|comfort_set_hint$)/;
+var BACKUP_SKIP=/^(fc_store|gdacs|sync_|comfort_set_hint$)/;
 function backupCode(){
   var o={};
   for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(!BACKUP_SKIP.test(k))o[k]=localStorage.getItem(k);}

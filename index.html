@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
-<link rel="stylesheet" href="app.css?v=11"/>
+<link rel="stylesheet" href="app.css?v=12"/>
 </head>
 <body class="view-forecast">
 <div class="app">
@@ -527,6 +527,10 @@
         </div>
       </div>
       <div class="card">
+        <div class="sec-lbl">Sync between devices</div>
+        <div id="sync-body"></div>
+      </div>
+      <div class="card">
         <div class="sec-lbl">Back up and restore</div>
         <div class="bk-note">Settings are kept on this device only, and a phone can clear them. Save a backup code somewhere safe, like Notes, to restore them later or copy them to another device. It includes your Weather Underground key if you’ve entered one, so keep it private.</div>
         <div class="bk-btns">
@@ -548,11 +552,12 @@
 </div>
 
 <script src="js/core.js?v=7" defer></script>
+<script src="js/sync.js?v=1" defer></script>
 <script src="js/hazards.js?v=3" defer></script>
-<script src="js/app.js?v=8" defer></script>
+<script src="js/app.js?v=9" defer></script>
 <script src="js/forecast.js?v=4" defer></script>
 <script src="js/climate.js?v=7" defer></script>
-<script src="js/indoors.js?v=1" defer></script>
-<script src="js/init.js?v=4" defer></script>
+<script src="js/indoors.js?v=2" defer></script>
+<script src="js/init.js?v=5" defer></script>
 </body>
 </html>

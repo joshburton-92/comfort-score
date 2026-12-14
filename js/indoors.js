@@ -42,20 +42,90 @@ function indNewRoom(type){
 
 // ── Home forecast ──────────────────────────────────────────────────────────
 // Rooms are at home: the default location (⌂) if one is set, else the place on screen.
-var _indFC=null,_indFCAt=0,_indFCKey="";
+// When home is a Weather Underground station, outside temperatures come from the station:
+// its last 7 days of hourly readings replace the model's past hours, and the forecast ahead is
+// shifted by how the station has differed from the model at each hour of the day (so a frost
+// hollow's colder nights carry into the forecast), easing the current error out over 3 hours.
+var _indFC=null,_indFCAt=0,_indFCKey="",_indWU=null,_indWUAt=0,_indWUKey="";
 function indHome(){
-  try{var d=JSON.parse(localStorage.getItem("default_loc")||"null");if(d&&d.lat!=null)return{lat:+d.lat,lon:+d.lon,label:(d.label||"Home").split(",")[0],home:true};}catch(e){}
+  try{var d=JSON.parse(localStorage.getItem("default_loc")||"null");
+    if(d&&d.lat!=null){
+      var h={lat:+d.lat,lon:+d.lon,label:(d.label||"Home").split(",")[0],home:true};
+      if(d.type==="wunderground"&&d.stationId)h.wu={id:d.stationId,key:d.apiKey||localStorage.getItem("wu_api_key")||""};
+      return h;
+    }}catch(e){}
+  if(window._currentWU&&window._currentLat!=null)return{lat:window._currentLat,lon:window._currentLon,label:window._currentWU.label,home:false,wu:{id:window._currentWU.stationId,key:window._currentWU.apiKey}};
   if(window._currentLat!=null)return{lat:window._currentLat,lon:window._currentLon,label:(window._currentLabel||"this place").split(",")[0],home:false};
   return null;
 }
+function indModelFC(h){
+  var fc=window._FC;
+  if(fc&&window._currentLat!=null&&haversineKm(h.lat,h.lon,window._currentLat,window._currentLon)<5)return Promise.resolve({fc:fc,aq:window._AQ});
+  var key=h.lat.toFixed(2)+","+h.lon.toFixed(2);
+  if(_indFC&&_indFCKey===key&&Date.now()-_indFCAt<30*60000)return Promise.resolve({fc:_indFC,aq:null});
+  return getForecast(h.lat,h.lon,"temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_gusts_10m,weather_code").then(function(d){
+    _indFC=d;_indFCAt=Date.now();_indFCKey=key;return{fc:d,aq:null};
+  });
+}
+// The station's last 7 days hourly, and its reading now (10 minutes' cache: WU allows 1,500 calls a day)
+function indWUData(wu){
+  var k=wu.id;
+  if(_indWU&&_indWUKey===k&&Date.now()-_indWUAt<10*60000)return Promise.resolve(_indWU);
+  var base="https://api.weather.com/v2/pws/observations/",q="?stationId="+encodeURIComponent(wu.id)+"&format=json&units=m&apiKey="+encodeURIComponent(wu.key);
+  var j=function(u){return fetch(u).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json();});};
+  var nowP=(window._currentWU&&window._currentWU.stationId===wu.id&&window._LW)?Promise.resolve({t:window._LW.temp}):
+    j(base+"current"+q).then(function(d){var o=d.observations&&d.observations[0];return o&&o.metric?{t:o.metric.temp}:null;}).catch(function(){return null;});
+  return Promise.all([j(base+"hourly/7day"+q),nowP]).then(function(r){
+    var hrs={};
+    (r[0].observations||[]).forEach(function(o){
+      var lt=String(o.obsTimeLocal||""),v=o.metric&&o.metric.tempAvg;
+      if(lt.length>=13&&v!=null)hrs[lt.slice(0,10)+"T"+lt.slice(11,13)]=v;   // average over that clock hour
+    });
+    _indWU={hours:hrs,now:r[1]?r[1].t:null};_indWUAt=Date.now();_indWUKey=k;
+    return _indWU;
+  });
+}
+function indHourKey(t,addH){var d=new Date(Date.parse(t.slice(0,13)+":00:00Z")+(addH||0)*3600000);return d.toISOString().slice(0,13);}
+// A copy of the forecast with the station's temperatures in place of the model's
+function indBlend(fc,wu){
+  var H=fc.hourly,T=H.temperature_2m,n=T.length,out=T.slice(),i0=fcNowIdx(fc),got=0;
+  var diff={},use=[];
+  for(var i=0;i<n;i++){
+    // The temperature at HH:00 is about halfway between the averages of the hours either side
+    var a=wu.hours[indHourKey(H.time[i],-1)],b=wu.hours[indHourKey(H.time[i],0)];
+    var v=a!=null&&b!=null?(a+b)/2:(a!=null?a:b);
+    if(v==null||i>i0)continue;
+    use[i]=v;got++;
+    if(T[i]!=null){var hr=parseInt(H.time[i].slice(11,13),10);(diff[hr]=diff[hr]||[]).push(v-T[i]);}
+  }
+  if(got<12)return null;
+  var all=[];for(var h in diff)all=all.concat(diff[h]);
+  var mean=function(x){return x.reduce(function(s,v){return s+v;},0)/x.length;},overall=mean(all),bias=[];
+  for(h=0;h<24;h++)bias[h]=diff[h]&&diff[h].length>=2?mean(diff[h].slice(-7)):overall;
+  var sm=[];for(h=0;h<24;h++)sm[h]=(bias[(h+23)%24]+2*bias[h]+bias[(h+1)%24])/4;
+  for(i=0;i<n;i++){
+    if(use[i]!=null){out[i]=use[i];continue;}
+    if(T[i]!=null)out[i]=T[i]+sm[parseInt(H.time[i].slice(11,13),10)];
+  }
+  if(wu.now!=null&&i0>=0){
+    var err=wu.now-out[i0];
+    for(i=i0;i<Math.min(n,i0+12);i++)if(out[i]!=null)out[i]+=err*Math.exp(-(i-i0)/3);
+  }
+  var night=[0,1,2,3,4,5].map(function(h){return sm[h];}),day=[12,13,14,15,16].map(function(h){return sm[h];});
+  var c=JSON.parse(JSON.stringify(fc));c.hourly.temperature_2m=out.map(function(v){return v==null?null:Math.round(v*10)/10;});
+  c._wuBias={night:mean(night),day:mean(day)};
+  return c;
+}
 function indForecast(){
   var h=indHome();if(!h)return Promise.reject(new Error("nohome"));
-  var fc=window._FC;
-  if(fc&&window._currentLat!=null&&haversineKm(h.lat,h.lon,window._currentLat,window._currentLon)<5)return Promise.resolve({fc:fc,aq:window._AQ,home:h});
-  var key=h.lat.toFixed(2)+","+h.lon.toFixed(2);
-  if(_indFC&&_indFCKey===key&&Date.now()-_indFCAt<30*60000)return Promise.resolve({fc:_indFC,aq:null,home:h});
-  return getForecast(h.lat,h.lon,"temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_gusts_10m,weather_code").then(function(d){
-    _indFC=d;_indFCAt=Date.now();_indFCKey=key;return{fc:d,aq:null,home:h};
+  return indModelFC(h).then(function(r){
+    var res={fc:r.fc,aq:r.aq,home:h,src:"model"};
+    if(!h.wu||!h.wu.key)return res;
+    return indWUData(h.wu).then(function(wu){
+      var b=indBlend(r.fc,wu);
+      if(b){res.fc=b;res.src="wu";}else res.src="wu-short";
+      return res;
+    }).catch(function(){res.src="wu-fail";return res;});
   });
 }
 // Outside temperature eased with time constant tau hours, up to forecast hour i
@@ -64,30 +134,58 @@ function indEma(T,i,tau){
   for(var j=s;j<=i;j++){var v=T[j];if(v==null)continue;r=r==null?v:r+(v-r)*k;}
   return r;
 }
+// ── Sun on the windows ─────────────────────────────────────────────────────
+// How much sun reaches a room's main windows at a forecast hour, 0–1: the forecast UV index
+// (which already allows for cloud) shaped by which way the windows face. East windows catch the
+// morning, west the afternoon (the hottest time of day), and the equator-facing side (north in
+// the southern hemisphere) the middle of the day; the other side gets little.
+var IND_FACE={north:"North",east:"East",west:"West",south:"South",shade:"Shaded — no direct sun",unsure:"Not sure"};
+var IND_FACES=["north","east","west","south","unsure"];
+var IND_G0={west:4,north:2.5,east:2,south:0.6,unsure:2,shade:0};
+function indSunAt(fc,i,face,lat){
+  if(!face||face==="shade")return 0;
+  var uv=((fc.hourly.uv_index||[])[i])||0;if(uv<=0)return 0;
+  var hr=parseInt(fc.hourly.time[i].slice(11,13),10),eq=lat<0?"north":"south",pole=lat<0?"south":"north";
+  var peak={east:9.5,west:15.5,unsure:13.5}[face],str=1;
+  if(face===eq||face===pole){peak=12.5;str=face===eq?1:0.3;}
+  if(face==="unsure")str=0.7;
+  var d=Math.abs(hr-peak);if(d>=5)return 0;
+  return str*Math.cos(d/5*Math.PI/2)*Math.min(1,Math.sqrt(uv/11));
+}
+function indSunSeries(fc,face,lat){var n=fc.hourly.time.length,o=[];for(var i=0;i<n;i++)o.push(indSunAt(fc,i,face,lat));return o;}
 
 // ── Learning ───────────────────────────────────────────────────────────────
-// Closed-up readings: for each tau, fit tin = a + b·ema; b is ridge-pulled towards the typical
-// value (worth about two readings' spread), and the tau with the smallest error wins.
+// Closed-up readings: for each tau, fit tin = a + b·(outside, eased) + g·(sun, eased). b and g
+// are each pulled towards a typical value (for b about two readings' worth, for g by which way
+// the windows face), and the tau with the smallest error wins.
+function indFace(room){return room.face||"unsure";}
 function indModel(room){
   var R=room.readings||[],cl=R.filter(function(x){return x.st==="closed"&&x.e;}),wn=R.filter(function(x){return x.st==="window"&&x.e;});
-  var m={tau:IND_DEF.tau,b:IND_DEF.b,a:IND_DEF.eq20-IND_DEF.b*20,tauW:IND_DEF.tauW,c:IND_DEF.c,n:cl.length,nW:wn.length,rmse:null,learned:false};
+  var face=indFace(room),g0=IND_G0[face];
+  var sv=function(x,tau){return face==="shade"||!x.es||!x.es[face]?0:(x.es[face][tau]||0);};
+  var m={tau:IND_DEF.tau,b:IND_DEF.b,g:g0,a:IND_DEF.eq20-IND_DEF.b*20,tauW:IND_DEF.tauW,c:IND_DEF.c,n:cl.length,nW:wn.length,rmse:null,learned:false,face:face};
   if(cl.length>=1&&cl.length<4){
-    // Too few to learn the shape: keep the typical lag and swing, shift the level to fit
-    var off=0;cl.forEach(function(x){off+=x.tin-(m.a+m.b*x.e[m.tau]);});m.a+=off/cl.length;m.learned=true;
+    // Too few to learn the shape: keep the typical lag, swing and sun, shift the level to fit
+    var off=0;cl.forEach(function(x){off+=x.tin-(m.a+m.b*x.e[m.tau]+m.g*sv(x,m.tau));});m.a+=off/cl.length;m.learned=true;
   }else if(cl.length>=4){
     var best=null;
     IND_TAUS.forEach(function(tau){
-      var xs=cl.map(function(x){return x.e[tau];}),ys=cl.map(function(x){return x.tin;}),n=xs.length;
+      var xs=cl.map(function(x){return x.e[tau];}),ss=cl.map(function(x){return sv(x,tau);}),ys=cl.map(function(x){return x.tin;}),n=xs.length;
       if(xs.some(function(v){return v==null;}))return;
-      var mx=xs.reduce(function(s,v){return s+v;},0)/n,my=ys.reduce(function(s,v){return s+v;},0)/n,sxx=0,sxy=0;
-      for(var i=0;i<n;i++){sxx+=(xs[i]-mx)*(xs[i]-mx);sxy+=(xs[i]-mx)*(ys[i]-my);}
-      var lam=50,b=Math.max(0.03,Math.min(1,(sxy+lam*IND_DEF.b)/(sxx+lam))),a=my-b*mx,se=0;
-      for(i=0;i<n;i++){var r=ys[i]-(a+b*xs[i]);se+=r*r;}
+      var av=function(a){return a.reduce(function(s,v){return s+v;},0)/n;},mx=av(xs),ms=av(ss),my=av(ys);
+      var sxx=0,sss=0,sxs=0,sxy=0,ssy=0;
+      for(var i=0;i<n;i++){var dx=xs[i]-mx,ds=ss[i]-ms,dy=ys[i]-my;sxx+=dx*dx;sss+=ds*ds;sxs+=dx*ds;sxy+=dx*dy;ssy+=ds*dy;}
+      var lb=50,lg=2,A=sxx+lb,B=sxs,C=sss+lg,P=sxy+lb*IND_DEF.b,Q=ssy+lg*g0,det=A*C-B*B;
+      var b=(P*C-B*Q)/det,g=(A*Q-B*P)/det;
+      b=Math.max(0.03,Math.min(1,b));g=Math.max(0,Math.min(10,g));
+      var a=my-b*mx-g*ms,se=0;
+      for(i=0;i<n;i++){var r=ys[i]-(a+b*xs[i]+g*ss[i]);se+=r*r;}
       var rmse=Math.sqrt(se/n);
-      if(!best||rmse<best.rmse-0.02)best={tau:tau,a:a,b:b,rmse:rmse};
+      if(!best||rmse<best.rmse-0.02)best={tau:tau,a:a,b:b,g:g,rmse:rmse};
     });
-    if(best){m.tau=best.tau;m.a=best.a;m.b=best.b;m.rmse=best.rmse;m.learned=true;}
+    if(best){m.tau=best.tau;m.a=best.a;m.b=best.b;m.g=best.g;m.rmse=best.rmse;m.learned=true;}
   }
+  if(face==="shade")m.g=0;
   if(wn.length){
     var bw=null;
     IND_TAUW.forEach(function(tw){
@@ -134,18 +232,20 @@ function indWinOk(fc,aq,i,cooling){
 function indPlan(room,fc,aq){
   var m=indModel(room),H=fc.hourly,T=H.temperature_2m,i0=fcNowIdx(fc);
   if(i0<0)return null;
+  var S=indSunSeries(fc,m.face,fc.latitude!=null?fc.latitude:-35);
   var kC=1-Math.exp(-1/m.tau),kW=1-Math.exp(-1/m.tauW),N=Math.min(36,T.length-1-i0);
   // Where the room starts: a recent reading, carried forward as closed-up, or the closed-up model
-  var R=m.a+m.b*indEma(T,i0,m.tau),from="model",last=(room.readings||[]).slice(-1)[0];
+  var R=m.a+m.b*indEma(T,i0,m.tau)+m.g*indEma(S,i0,m.tau),from="model",last=(room.readings||[]).slice(-1)[0];
   if(last&&Date.now()-last.t<3*3600000){R=last.tin;from="reading";}
   var hours=[],Rc=R;
   for(var s=0;s<=N;s++){
     var i=i0+s,out=T[i];if(out==null)break;
     var band=indBand(room,H.time[i]),aim=band;
     if(!aim)for(var j=1;j<=6&&i+j<T.length;j++){aim=indBand(room,H.time[i+j]);if(aim)break;}
-    var C=R+(m.a+m.b*out-R)*kC,W=R+(out+m.c-R)*kW,act="closed",note=null;
-    var prevAct=hours.length?hours[hours.length-1].act:null,eqm=m.a+m.b*out;
-    Rc=Rc+(m.a+m.b*out-Rc)*kC;
+    var eqm=m.a+m.b*out+m.g*S[i];
+    var C=R+(eqm-R)*kC,W=R+(out+m.c-R)*kW,act="closed",note=null;
+    var prevAct=hours.length?hours[hours.length-1].act:null;
+    Rc=Rc+(eqm-Rc)*kC;
     if(room.win&&aim&&!(prevAct==="cool"&&band&&band.sleep&&eqm>band.hi-0.5)){
       var cost=function(x){var d=x>aim.hi?x-aim.hi:x<aim.lo?aim.lo-x:0;return d+0.05*Math.abs(x-(aim.lo+aim.hi)/2);};
       var why=indWinOk(fc,aq,i,W<C);
@@ -165,7 +265,7 @@ function indPlan(room,fc,aq){
       act=indHeaters(room).length?"heat":"cold";
       if(act==="heat")Rn=band.lo+0.5;
     }
-    hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note});
+    hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i]});
     R=Rn;
   }
   return{m:m,hours:hours,from:from,last:last};
@@ -189,6 +289,7 @@ function indHr(fc,i){
   return lab+" "+new Date(d-(parseInt(T[i].slice(11,13),10)===0?864e5:0)).toLocaleDateString("en-AU",{weekday:"short",timeZone:"UTC"});
 }
 function indDeg(c){return String(Math.round(toDisp(c))).replace("-","−")+"°";}
+function indDeg2(d){return(useFahrenheit?Math.round(d*1.8):Math.round(d*10)/10)+"\u00B0";}
 function indDeg1(c){return String(toDisp(c).toFixed(1)).replace("-","−")+unitSym();}
 // Which heater to suggest for a cold spell: wood for long cold evenings and nights, reverse
 // cycle for short top-ups, the open fire only when there's nothing else
@@ -225,6 +326,17 @@ function indAdvice(room,plan,fc){
   if(blocked.length&&!indPeriods(H,"window",0).length){cur=H.indexOf(blocked[0]);
     var w={rain:"it’s due to rain",wind:"it’s too windy",humid:"the outside air is humid",smoke:"the air quality is poor"}[blocked[0].note];
     line("🪟","Opening up would help from "+indHr(fc,blocked[0].i)+", but "+w,"Keep the windows shut then.","#7a7000");
+  }
+  // Blinds: when sun on the windows would push the room over its limit
+  if(plan.m.face!=="shade"&&plan.m.g>0.5){
+    var sunny=H.map(function(h,k){return k;}).filter(function(k){var h=H[k];return plan.m.g*h.sun>=1&&h.Rc>((h.band||room.day||{}).hi||25)-1.5;});
+    if(sunny.length){
+      var s0=sunny[0],s1=s0;while(sunny.indexOf(s1+1)>=0)s1++;
+      cur=Math.max(0,s0-1);
+      var pkSun=Math.max.apply(null,H.slice(s0,s1+1).map(function(h){return plan.m.g*h.sun;}));
+      line("\uD83E\uDE9F","Close the blinds"+(plan.m.face==="unsure"?"":" on the "+IND_FACE[plan.m.face].toLowerCase()+" windows")+(s0===0?" now":" by "+indHr(fc,H[Math.max(0,s0-1)].i))+" until "+indHr(fc,H[s1].i+1),
+        "Sun on them adds up to about "+indDeg2(pkSun)+" to the room then. Outside blinds or awnings stop most of it; inside blinds about half.","#b07a10");
+    }
   }
   // Cooling
   indPeriods(H,"cool").forEach(function(p){cur=p.s;
@@ -316,11 +428,11 @@ function indRender(msg){
     var html="<div class='washing-reason ind'>"+tabs
       +(msg?"<div class='ind-msg'>"+msg+"</div>":"")
       +"<div class='ind-now'><div><div class='ind-now-v'>"+indDeg1(now.R)+"</div><div class='ind-now-s'>"+indEsc(room.name)+" now, "+startTxt+"</div></div>"
-      +"<div class='ind-now-o'>"+indDeg1(now.out)+"<span>outside"+(r.home.home?"":" here")+"</span></div></div>"
+      +"<div class='ind-now-o'>"+indDeg1(now.out)+"<span>outside"+(r.src==="wu"?" (station)":r.home.home?"":" here")+"</span></div></div>"
       +adv.map(function(a){return"<div class='ind-adv' style='border-color:"+hzRgba(a.col,0.45)+";background:"+hzRgba(a.col,0.08)+"'><div class='ind-adv-h' style='color:"+a.col+"'>"+a.icon+" "+a.head+"</div><div class='ind-adv-b'>"+a.body+"</div></div>";}).join("")
       +indChart(plan,r.fc)
       +"<div class='ind-sec'>Log a reading</div>"+indLogForm()
-      +"<div class='ind-model'>"+indModelText(room,m,r.home)+"</div>"
+      +"<div class='ind-model'>"+indModelText(room,m,r.home,r)+"</div>"
       +"<div class='ind-actions'><button class='share-btn' onclick='indEdit(\""+room.id+"\")'>Edit room</button>"+((room.readings||[]).length?"<button class='share-btn' onclick='indHistory(\""+room.id+"\")'>Readings ("+room.readings.length+")</button>":"")+"</div>"
       +"</div>";
     body.innerHTML=html;
@@ -338,12 +450,18 @@ function indLogForm(){
     +"<div class='ind-hint'>Choose how the room has been for the last hour or two. Readings with it closed up teach the most.</div>"
     +"<button class='btn btn-p' style='width:100%' onclick='indLog()'>Save reading</button></div>";
 }
-function indModelText(room,m,home){
-  var n=(room.readings||[]).length,lag=m.tau>=9?"slowly":m.tau>=4?"steadily":"quickly";
-  var src="Outside temperatures are for "+indEsc(home.label)+(home.home?" (your default location).":" — set home as your default location (⌂) so this always uses home.");
-  if(!m.learned)return"<b>Using typical house figures.</b> Log a few readings with the room closed up — at different times of day — and it will learn how this room follows the weather. "+src;
-  if(m.n<4)return"<b>Learning:</b> "+m.n+" closed-up reading"+(m.n>1?"s":"")+" so far. The level is fitted; a few more at different times of day will teach it how fast the room follows outside. "+src;
-  return"<b>Learned from "+m.n+" closed-up readings</b>"+(m.nW?" and "+m.nW+" with the window open":"")+". Closed up, this room takes in about "+Math.round(m.b*100)+"% of the outside swing and follows it "+lag+" (about "+m.tau+" hours behind). Predictions have been within about ±"+(useFahrenheit?(m.rmse*1.8).toFixed(1):m.rmse.toFixed(1))+"°. "+src;
+function indModelText(room,m,home,r){
+  var lag=m.tau>=9?"slowly":m.tau>=4?"steadily":"quickly",src;
+  if(r&&r.src==="wu"){
+    var bz=r.fc._wuBias||{},bt=function(v,w){return Math.abs(v)<0.5?"":" It runs about "+(useFahrenheit?Math.abs(v*1.8).toFixed(1):Math.abs(v).toFixed(1))+"\u00B0 "+(v<0?"cooler":"warmer")+" than the forecast model "+w+".";};
+    src="Outside temperatures come from your Weather Underground station"+(home.wu?" "+indEsc(home.wu.id):"")+": its readings for the past week, and the forecast ahead adjusted to match it."+bt(bz.night||0,"at night")+bt(bz.day||0,"in the afternoon");
+  }else if(r&&(r.src==="wu-fail"||r.src==="wu-short")){
+    src="Your Weather Underground station "+(r.src==="wu-fail"?"couldn\u2019t be reached":"hasn\u2019t enough recent readings")+", so outside temperatures are from the forecast model for "+indEsc(home.label)+" for now.";
+  }else src="Outside temperatures are from the forecast for "+indEsc(home.label)+(home.home?" (your default location).":" \u2014 set home as your default location (\u2302) so this always uses home.");
+  var sunTxt=m.face==="shade"?"":" Full sun on its "+(m.face==="unsure"?"":IND_FACE[m.face].toLowerCase()+"-facing ")+"windows adds about "+indDeg2(m.g)+(m.learned&&m.n>=4?"":" (a typical figure until it has more readings)")+".";
+  if(!m.learned)return"<b>Using typical house figures.</b> Log a few readings with the room closed up \u2014 at different times of day \u2014 and it will learn how this room follows the weather."+sunTxt+" "+src;
+  if(m.n<4)return"<b>Learning:</b> "+m.n+" closed-up reading"+(m.n>1?"s":"")+" so far. The level is fitted; a few more at different times of day \u2014 including a sunny afternoon \u2014 will teach it how fast the room follows outside and how much the sun adds."+sunTxt+" "+src;
+  return"<b>Learned from "+m.n+" closed-up readings</b>"+(m.nW?" and "+m.nW+" with the window open":"")+". Closed up, this room takes in about "+Math.round(m.b*100)+"% of the outside swing and follows it "+lag+" (about "+m.tau+" hours behind)."+sunTxt+" Predictions have been within about \u00B1"+(useFahrenheit?(m.rmse*1.8).toFixed(1):m.rmse.toFixed(1))+"\u00B0. "+src;
 }
 function indLog(){
   var id=indSelId(),room=indRoom(id);if(!room)return;
@@ -353,12 +471,15 @@ function indLog(){
   if(tin<-5||tin>50){showToast("That temperature looks wrong");return;}
   var st=(document.querySelector("input[name=ind-st]:checked")||{}).value||"closed";
   indForecast().then(function(r){
-    var T=r.fc.hourly.temperature_2m,i=fcNowIdx(r.fc),e=null;
-    if(i>=0){e={};IND_TAUS.concat(IND_TAUW).forEach(function(tau){e[tau]=indEma(T,i,tau);});}
-    return{e:e,out:i>=0?T[i]:null};
-  },function(){return{e:null,out:null};}).then(function(o){
+    var T=r.fc.hourly.temperature_2m,i=fcNowIdx(r.fc),e=null,es=null,lat=r.fc.latitude!=null?r.fc.latitude:-35;
+    if(i>=0){
+      e={};IND_TAUS.concat(IND_TAUW).forEach(function(tau){e[tau]=Math.round(indEma(T,i,tau)*100)/100;});
+      es={};IND_FACES.forEach(function(f){var S=indSunSeries(r.fc,f,lat);es[f]={};IND_TAUS.forEach(function(tau){es[f][tau]=Math.round(indEma(S,i,tau)*1000)/1000;});});
+    }
+    return{e:e,es:es,out:i>=0?T[i]:null};
+  },function(){return{e:null,es:null,out:null};}).then(function(o){
     room=indRoom(id);if(!room)return;
-    room.readings=(room.readings||[]).concat([{t:Date.now(),tin:Math.round(tin*10)/10,rh:isNaN(rh)?null:Math.round(rh),st:st,out:o.out,e:o.e}]).slice(-IND_MAX);
+    room.readings=(room.readings||[]).concat([{t:Date.now(),tin:Math.round(tin*10)/10,rh:isNaN(rh)?null:Math.round(rh),st:st,out:o.out,e:o.e,es:o.es}]).slice(-IND_MAX);
     indPut(room);
     indRender(o.e?"Saved. "+(st==="closed"?"Closed-up readings teach it the most.":st==="window"?"Window readings teach it how fast the room follows outside air.":"Kept for your history; readings with heating or cooling on aren’t used for learning."):"Saved, but the forecast wasn’t available, so this one can’t be used for learning.");
   });
@@ -391,6 +512,7 @@ function indEdit(id){
     +(isNew&&!indLoad().length?"<div class='ind-hint' style='margin-bottom:8px'>Set up the room you’d like advice for. You can add more rooms later.</div>":"")
     +"<div class='ind-row'><label for='ind-name'>Name</label><input type='text' id='ind-name' value='"+indEsc(room.name)+"' maxlength='30'/></div>"
     +"<div class='ind-row'><label for='ind-type'>Type</label><select id='ind-type' onchange='indTypeChange()'>"+Object.keys(IND_TYPES).map(function(k){return"<option value='"+k+"'"+(room.type===k?" selected":"")+">"+IND_TYPES[k]+"</option>";}).join("")+"</select></div>"
+    +"<div class='ind-row'><label for='ind-face'>Main windows face</label><select id='ind-face'>"+Object.keys(IND_FACE).map(function(k){return"<option value='"+k+"'"+(indFace(room)===k?" selected":"")+">"+IND_FACE[k]+"</option>";}).join("")+"</select></div>"
     +"<label class='ind-eq'><input type='checkbox' id='ind-win'"+(room.win?" checked":"")+"/>Windows can be opened</label>"
     +"<div class='ind-sec'>Heating and cooling</div>"+eq
     +"<div class='ind-sec'>Comfortable range</div>"
@@ -418,7 +540,7 @@ function indSaveRoom(isNew){
   var room=window._indEdit;if(!room)return;
   var g=function(id){return document.getElementById(id);},num=function(id){var v=parseFloat(g(id).value);return isNaN(v)?null:Math.round((useFahrenheit?fromDisp(v):v)*2)/2;};
   room.name=(g("ind-name").value||"").trim()||IND_TYPES[g("ind-type").value];
-  room.type=g("ind-type").value;room.win=g("ind-win").checked;room.eq={};
+  room.type=g("ind-type").value;room.win=g("ind-win").checked;room.face=g("ind-face").value;room.eq={};
   Object.keys(IND_EQ).forEach(function(k){if(g("ind-eq-"+k).checked)room.eq[k]=true;});
   var bad=false;
   ["day","sleep"].forEach(function(key){

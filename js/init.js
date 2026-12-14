@@ -29,3 +29,4 @@ initSetHint();
   }
   detectLocation();
 })();
+syncStartup();
