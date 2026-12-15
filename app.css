@@ -653,3 +653,8 @@ body.manual-mode #clim-card{display:none!important}
 .ind-hist small{color:var(--text-muted)}
 .pop.pop-wide{max-width:420px}
 .sync-code{font-family:ui-monospace,Menlo,monospace;font-size:17px;font-weight:800;letter-spacing:0.06em;text-align:center;color:var(--text-head);background:var(--card-inner);border:1px dashed var(--card-border);border-radius:10px;padding:10px;margin:4px 0 10px;user-select:all;-webkit-user-select:all}
+/* iPhone and iPad zoom in on any text box under 16px when it's tapped, and stay zoomed.
+   On touch screens every typing field is 16px, so tapping one never zooms. */
+@media (hover:none) and (pointer:coarse){
+  input:not([type=range]):not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px !important}
+}
