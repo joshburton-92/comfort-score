@@ -20,6 +20,7 @@ var IND_EQ={
   portableHeat:{n:"Portable unit also heats (reverse cycle)",heat:1,lead:0.5,e:"🔥",sub:"portable"},
   evap:{n:"Evaporative cooler",cool:1,lead:0,e:"💧"},
   fan:{n:"Ceiling or pedestal fan",fan:1,lead:0,e:"🌀"},
+  fanFirst:{n:"Use the fan first when it’s only a little warm",sub:"fan",pref:1},
   heater:{n:"Electric or gas heater",heat:1,lead:0.5,e:"🔥"},
   wood:{n:"Wood (combustion) heater",heat:1,lead:1.5,e:"🪵"},
   woodFan:{n:"Wood heater has a fan",lead:0,sub:"wood"},
@@ -257,7 +258,9 @@ function indPlan(room,fc,aq){
     else if(band&&prevAct==="heat"&&act!=="window"&&eqm<band.lo+0.5&&Rn<band.lo+0.6){act="heat";Rn=band.lo+0.5;}
     else if(band&&Rn>band.hi+0.3){
       var dp=(H.dew_point_2m||[])[i];
-      if(indCanCool(room)){act="cool";Rn=band.hi-0.5;}
+      var muggy=dp!=null&&dp>=18,canFan=indHas(room,"fan")&&!muggy&&Rn<=band.hi+2;
+      if(canFan&&(room.fanFirst!==false||!indCanCool(room))){act="fan";}
+      else if(indCanCool(room)){act="cool";Rn=band.hi-0.5;}
       else if(indHas(room,"evap")&&dp!=null&&dp<15){act="evap";Rn=Math.max(band.hi-1,Rn-5);}
       else if(indHas(room,"fan")&&Rn<=band.hi+2.5){act="fan";}
       else act="hot";
@@ -343,7 +346,8 @@ function indAdvice(room,plan,fc){
     var lead=p.s>0&&H[p.s-1].act==="closed";
     var seg=H.slice(p.s,p.e+1),pk=Math.max.apply(null,seg.map(function(h){return h.Rc;})),lim=seg[0].band.hi;
     var nm=indHas(room,"rcac")?"air conditioner":"portable air conditioner";
-    var why="Without it the room would reach about "+indDeg(pk)+", over your "+indDeg(lim)+(seg[0].band.sleep?" for sleeping":"")+".";
+    var afterFan=p.s>0&&H[p.s-1].act==="fan";
+    var why="Without it the room would reach about "+indDeg(pk)+", over your "+indDeg(lim)+(seg[0].band.sleep?" for sleeping":"")+(afterFan?", too warm for the fan alone":"")+".";
     line("❄️","Run the "+nm+" from "+(p.s===0?"now":lead?addH(p.s,1):indHr(fc,H[p.s].i))+" to "+indHr(fc,H[p.e].i+1),
       why+(lead?" Starting an hour early lets it pre-cool, which uses less power than catching up.":"")
       +(indHas(room,"portable")&&!indHas(room,"rcac")?" Seal the window around the vent hose and keep the door shut.":""),"#2a7fb4",why);
@@ -352,7 +356,10 @@ function indAdvice(room,plan,fc){
     line("💧","Evaporative cooler from "+(p.s===0?"now":indHr(fc,H[p.s].i))+" to "+indHr(fc,H[p.e].i+1),"The air is dry enough for it to work well. Leave a window or door open a little so it can push air through.","#2a7fb4");
   });
   indPeriods(H,"fan").forEach(function(p){cur=p.s;
-    line("🌀","Fan on from "+(p.s===0?"now":indHr(fc,H[p.s].i))+" to "+indHr(fc,H[p.e].i+1),"The room runs a little over your limit, about "+indDeg(Math.max.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.Rn;})))+". Moving air makes that feel a couple of degrees cooler.","#2a7fb4");
+    var next=H[p.e+1],toAC=next&&next.act==="cool",nm=indHas(room,"rcac")?"air conditioner":"portable air conditioner";
+    line("🌀","Fan on from "+(p.s===0?"now":indHr(fc,H[p.s].i))+" to "+indHr(fc,H[p.e].i+1)+(toAC?", then the "+nm:""),
+      "The room runs a little over your limit, about "+indDeg(Math.max.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.Rn;})))+". Moving air makes that comfortable without the cost of cooling."
+      +(toAC?" After that it gets too warm for a fan alone, so switch to the "+nm+" and close up.":""),"#2a7fb4");
   });
   indPeriods(H,"hot").forEach(function(p){cur=p.s;
     line("🥵","Too warm from "+indHr(fc,H[p.s].i)+" to "+indHr(fc,H[p.e].i+1),"The room is heading for about "+indDeg(Math.max.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.Rn;})))+", and there’s no cooling set up for it. Keep blinds shut during the day.","#b05010");
@@ -502,7 +509,7 @@ function indEdit(id){
   window._indEdit=room;
   var u=unitSym(),dv=function(c){return Math.round(toDisp(c));};
   var eq=Object.keys(IND_EQ).map(function(k){var E=IND_EQ[k];
-    return"<label class='ind-eq"+(E.sub?" sub":"")+"' data-sub='"+(E.sub||"")+"'"+(E.sub&&!indHas(room,E.sub)?" style='display:none'":"")+"><input type='checkbox' id='ind-eq-"+k+"'"+(indHas(room,k)?" checked":"")+" onchange='indEqSub()'/>"+E.n+"</label>";}).join("");
+    return"<label class='ind-eq"+(E.sub?" sub":"")+"' data-sub='"+(E.sub||"")+"'"+(E.sub&&!indHas(room,E.sub)?" style='display:none'":"")+"><input type='checkbox' id='ind-eq-"+k+"'"+((E.pref?room[k]!==false:indHas(room,k))?" checked":"")+" onchange='indEqSub()'/>"+E.n+"</label>";}).join("");
   var band=function(key,title,sub){var b=room[key];
     return"<div class='ind-band'><label class='ind-eq'><input type='checkbox' id='ind-"+key+"-on'"+(b.on?" checked":"")+"/><b>"+title+"</b></label><div class='ind-hint'>"+sub+"</div>"
       +"<div class='ind-row'><label>From</label><input type='number' id='ind-"+key+"-lo' value='"+dv(b.lo)+"' step='1'/><span class='unit'>"+u+"</span><label style='flex:0 0 auto;margin-left:6px'>to</label><input type='number' id='ind-"+key+"-hi' value='"+dv(b.hi)+"' step='1'/><span class='unit'>"+u+"</span></div></div>";};
@@ -526,7 +533,9 @@ function indEdit(id){
 function indEqSub(){
   document.querySelectorAll(".ind-eq.sub").forEach(function(el){
     var on=document.getElementById("ind-eq-"+el.getAttribute("data-sub")).checked;
-    el.style.display=on?"":"none";if(!on)el.querySelector("input").checked=false;
+    var box=el.querySelector("input"),pref=IND_EQ[box.id.slice(7)]&&IND_EQ[box.id.slice(7)].pref;
+    if(on&&el.style.display==="none"&&pref)box.checked=true;   // a setting comes back ticked
+    el.style.display=on?"":"none";if(!on)box.checked=false;
   });
 }
 function indTypeChange(){
@@ -541,7 +550,7 @@ function indSaveRoom(isNew){
   var g=function(id){return document.getElementById(id);},num=function(id){var v=parseFloat(g(id).value);return isNaN(v)?null:Math.round((useFahrenheit?fromDisp(v):v)*2)/2;};
   room.name=(g("ind-name").value||"").trim()||IND_TYPES[g("ind-type").value];
   room.type=g("ind-type").value;room.win=g("ind-win").checked;room.face=g("ind-face").value;room.eq={};
-  Object.keys(IND_EQ).forEach(function(k){if(g("ind-eq-"+k).checked)room.eq[k]=true;});
+  Object.keys(IND_EQ).forEach(function(k){if(IND_EQ[k].pref)room[k]=g("ind-eq-"+k).checked;else if(g("ind-eq-"+k).checked)room.eq[k]=true;});
   var bad=false;
   ["day","sleep"].forEach(function(key){
     var lo=num("ind-"+key+"-lo"),hi=num("ind-"+key+"-hi");
