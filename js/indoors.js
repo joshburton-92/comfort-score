@@ -555,7 +555,9 @@ function indSaveRoom(isNew){
 }
 function indDelRoom(id){
   if(!confirm("Delete this room and all its readings?"))return;
+  var gone=indRoom(id),ids=[id].concat(gone&&gone.alias||[]);
   indSave(indLoad().filter(function(r){return r.id!==id;}));
+  try{var d=JSON.parse(localStorage.getItem("indoor_deleted")||"[]");ids.forEach(function(x){if(d.indexOf(x)<0)d.push(x);});localStorage.setItem("indoor_deleted",JSON.stringify(d.slice(-50)));}catch(e){}
   try{localStorage.removeItem(IND_SEL);}catch(e){}
   if(indLoad().length)indRender();else closePop();
 }

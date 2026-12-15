@@ -23,19 +23,41 @@ function syncSaveMeta(m){try{_syncSet.call(localStorage,"sync_meta",JSON.stringi
   Storage.prototype.setItem=function(k,v){var old=this===localStorage?this.getItem(k):null;_syncSet.call(this,k,v);if(old!==String(v))mark(this,k);};
   Storage.prototype.removeItem=function(k){var had=this===localStorage&&this.getItem(k)!==null;_syncRemove.call(this,k);if(had)mark(this,k);};
 })();
-function syncSoon(){clearTimeout(_syncTimer);_syncTimer=setTimeout(function(){syncNow();},3000);}
+function syncSoon(){clearTimeout(_syncTimer);_syncTimer=setTimeout(function(){_syncTimer=null;syncNow();},1200);}
+// Send anything waiting straight away, e.g. when the app is closed or switched away from
+function syncFlush(){
+  var code=syncCode();if(!code||!_syncTimer)return;
+  clearTimeout(_syncTimer);_syncTimer=null;
+  var meta=syncMeta(),since=+(localStorage.getItem("sync_sent")||0),changes={},n=0;
+  for(var k in meta){if(SYNC_SKIP.test(k)||meta[k]<=since)continue;changes[k]={v:localStorage.getItem(k),t:meta[k]};n++;}
+  if(!n)return;
+  var body=JSON.stringify({code:code,changes:changes});
+  if(body.length<60000)try{fetch(SYNC_URL,{method:"POST",keepalive:true,headers:{"content-type":"application/json"},body:body});}catch(e){}
+}
 function syncKeys(){var o=[];for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(!SYNC_SKIP.test(k))o.push(k);}return o;}
-// Readings from both copies of the Indoors rooms; the room settings from the newer copy
+// Combine two copies of the Indoors rooms. Rooms are matched by id, or by the same name and type
+// (a room set up separately on each device before syncing). Room settings come from the newer
+// copy; readings from both are kept. A room on only one side is kept unless it was deleted.
 function syncMergeRooms(newer,older){
   try{
-    var A=JSON.parse(newer||"[]"),B=JSON.parse(older||"[]"),byId={};
-    B.forEach(function(r){byId[r.id]=r;});
-    A.forEach(function(r){
-      var o=byId[r.id];if(!o)return;
+    var A=JSON.parse(newer||"[]"),B=JSON.parse(older||"[]"),del=[];
+    try{del=JSON.parse(localStorage.getItem("indoor_deleted")||"[]");}catch(e){}
+    function key(r){return String(r.name||"").trim().toLowerCase()+"|"+(r.type||"");}
+    function gone(r){return del.indexOf(r.id)>=0||(r.alias||[]).some(function(a){return del.indexOf(a)>=0;});}
+    var out=A.filter(function(r){return !gone(r);});
+    B.forEach(function(o){
+      if(gone(o))return;
+      var r=null;
+      for(var i=0;i<out.length;i++)if(out[i].id===o.id){r=out[i];break;}
+      if(!r)for(var j=0;j<out.length;j++)if(key(out[j])===key(o)){r=out[j];break;}
+      if(!r){out.push(o);return;}
+      // Remember both ids, so deleting the room on either device removes it everywhere
+      var al=(r.alias||[]).concat(o.alias||[],o.id!==r.id?[o.id]:[]).filter(function(a,i,x){return a!==r.id&&x.indexOf(a)===i;});
+      if(al.length)r.alias=al;
       var seen={},all=(r.readings||[]).concat(o.readings||[]).filter(function(x){if(seen[x.t])return false;seen[x.t]=1;return true;});
       all.sort(function(x,y){return x.t-y.t;});r.readings=all.slice(-200);
     });
-    return JSON.stringify(A);
+    return JSON.stringify(out);
   }catch(e){return newer;}
 }
 // Send changes made here since the last sync, and take any newer ones from the shared copy.
@@ -55,15 +77,27 @@ function syncNow(all){
     var changed=false,m=syncMeta(),again=false;
     _syncApplying=true;
     try{
-      for(var k in j.keys){
+      var order=Object.keys(j.keys).sort(function(a,b){return(a==="indoor_rooms")-(b==="indoor_rooms");});
+      for(var oi=0;oi<order.length;oi++){var k=order[oi];
         if(SYNC_SKIP.test(k))continue;
-        var rk=j.keys[k],lt=m[k]||0;
+        var rk=j.keys[k],lt=m[k]||0,local=localStorage.getItem(k),v=rk.v;
+        if(k==="indoor_rooms"&&local&&v&&local!==v){
+          // Readings from both sides are always kept, whichever copy is newer
+          var merged=rk.t>lt?syncMergeRooms(v,local):syncMergeRooms(local,v);
+          if(merged!==v)again=true;
+          if(merged!==local){_syncSet.call(localStorage,k,merged);changed=true;}
+          m[k]=again?Date.now():rk.t;
+          continue;
+        }
+        if(k==="indoor_deleted"&&local&&v&&local!==v){
+          try{var dl=JSON.parse(local).concat(JSON.parse(v)).filter(function(a,i,x){return x.indexOf(a)===i;}).slice(-50);
+            _syncSet.call(localStorage,k,JSON.stringify(dl));m[k]=Date.now();again=true;}catch(e){}
+          continue;
+        }
         if(rk.t<=lt)continue;
-        var local=localStorage.getItem(k),v=rk.v;
-        if(k==="indoor_rooms"&&local&&v){v=syncMergeRooms(v,local);if(v!==rk.v)again=true;}
         if(v===null){if(local!==null){_syncRemove.call(localStorage,k);changed=true;}}
         else if(v!==local){_syncSet.call(localStorage,k,v);changed=true;}
-        m[k]=again&&k==="indoor_rooms"?Date.now():rk.t;
+        m[k]=rk.t;
       }
     }finally{_syncApplying=false;}
     syncSaveMeta(m);
@@ -80,13 +114,30 @@ function syncNow(all){
 // Not more than once every 30 seconds, so a problem can never loop.
 function syncReloadIfChanged(changed){
   if(!changed)return;
+  // Don't reload while something is open; Indoors redraws itself from the new readings
+  var pop=document.getElementById("pop-ov"),set=document.getElementById("set-ov");
+  if((pop&&pop.classList.contains("open"))||(set&&set.classList.contains("open"))){
+    // Redraw Indoors with the new readings, unless a room is being edited or a reading typed
+    var ttl=document.getElementById("pop-ttl"),t=document.getElementById("ind-t");
+    if(pop.classList.contains("open")&&ttl&&/Indoors/.test(ttl.textContent)&&document.querySelector(".ind-tabs")
+      &&!document.getElementById("ind-face")&&!(t&&(t.value||document.activeElement===t))&&typeof indRender==="function")
+      try{indRender();}catch(e){}
+    return;
+  }
   var last=0;try{last=+(sessionStorage.getItem("sync_reload")||0);}catch(e){}
   if(Date.now()-last<30000)return;
   try{sessionStorage.setItem("sync_reload",String(Date.now()));}catch(e){}
   location.reload();
 }
 function syncStartup(){if(syncCode())syncNow().then(syncReloadIfChanged);}
-document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible"&&syncCode())syncNow().then(syncReloadIfChanged);});
+document.addEventListener("visibilitychange",function(){
+  if(!syncCode())return;
+  if(document.visibilityState==="visible")syncNow().then(syncReloadIfChanged);else syncFlush();
+});
+window.addEventListener("pagehide",syncFlush);
+window.addEventListener("focus",function(){if(syncCode())syncNow().then(syncReloadIfChanged);});
+// While the app is open and in front, check for changes from the other device every minute
+setInterval(function(){if(syncCode()&&document.visibilityState==="visible")syncNow().then(syncReloadIfChanged);},60000);
 
 // ── Turning sync on and off ────────────────────────────────────────────────
 function syncNewCode(){
