@@ -670,3 +670,10 @@ body.manual-mode #clim-card{display:none!important}
 @media (hover:none) and (pointer:coarse){
   input:not([type=range]):not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px !important}
 }
+.ind-nights{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:var(--card-inner);border:1px solid var(--card-border);border-radius:12px;padding:8px 12px;margin:6px 0 8px;font:inherit;font-size:13px;color:var(--text-sec);cursor:pointer}
+.ind-nights b{color:var(--text-head)}
+.ind-nights .sw{flex:0 0 34px;height:20px;border-radius:10px;background:var(--divider);position:relative;transition:background .2s}
+.ind-nights .sw i{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .2s}
+.ind-nights.on{border-color:#5060c0;background:rgba(80,96,192,0.10)}
+.ind-nights.on .sw{background:#5060c0}.ind-nights.on .sw i{left:16px}
+.ind-row input[type=time]{flex:1 1 0;min-width:0}

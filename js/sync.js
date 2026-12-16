@@ -7,7 +7,11 @@
 // front. For each setting the most recent change wins. Indoors rooms are merged reading by
 // reading, so readings logged on two devices are both kept.
 // Forecast caches and sync's own bookkeeping are never sent.
-var SYNC_SKIP=/^(fc_store|gdacs|sync_)/;
+// Only real settings are synced. Caches, per-device choices and anything left over from older
+// versions of the app stay on the device, so a big leftover can't block syncing.
+var SYNC_ALLOW=/^(default_loc|wu_api_key|sliders_locked|sleep_(on|from|to|tlo|thi)|pref_(tlo|thi|rain)|liv_prefs(_v3)?|liv_sort|comfort_(unit|theme|stars|settings|onboarded|liv_feature_v1|set_hint)|indoor_rooms|indoor_deleted)$/;
+var SYNC_SKIP={test:function(k){return !SYNC_ALLOW.test(k);}};
+var SYNC_MAXV=200000;
 var SYNC_URL="/api/sync",_syncApplying=false,_syncTimer=null,_syncBusy=false,_syncErr=null;
 function syncCode(){try{return localStorage.getItem("sync_code")||"";}catch(e){return"";}}
 function syncMeta(){try{return JSON.parse(localStorage.getItem("sync_meta")||"{}")||{};}catch(e){return{};}}
@@ -29,7 +33,7 @@ function syncFlush(){
   var code=syncCode();if(!code||!_syncTimer)return;
   clearTimeout(_syncTimer);_syncTimer=null;
   var meta=syncMeta(),since=+(localStorage.getItem("sync_sent")||0),changes={},n=0;
-  for(var k in meta){if(SYNC_SKIP.test(k)||meta[k]<=since)continue;changes[k]={v:localStorage.getItem(k),t:meta[k]};n++;}
+  for(var k in meta){if(SYNC_SKIP.test(k)||meta[k]<=since)continue;var fv=localStorage.getItem(k);if(fv&&fv.length>SYNC_MAXV)continue;changes[k]={v:fv,t:meta[k]};n++;}
   if(!n)return;
   var body=JSON.stringify({code:code,changes:changes});
   if(body.length<60000)try{fetch(SYNC_URL,{method:"POST",keepalive:true,headers:{"content-type":"application/json"},body:body});}catch(e){}
@@ -69,10 +73,15 @@ function syncNow(all){
   var meta=syncMeta(),since=all?0:+(localStorage.getItem("sync_sent")||0),changes={},top=since;
   for(var k in meta){
     if(SYNC_SKIP.test(k)||meta[k]<=since)continue;
-    changes[k]={v:localStorage.getItem(k),t:meta[k]};if(meta[k]>top)top=meta[k];
+    var cv=localStorage.getItem(k);if(meta[k]>top)top=meta[k];if(cv&&cv.length>SYNC_MAXV)continue;
+    changes[k]={v:cv,t:meta[k]};
   }
   return fetch(SYNC_URL,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({code:code,changes:changes})})
-  .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j&&j.error||("HTTP "+r.status));return j;});})
+  .then(function(r){return r.text().then(function(t){
+    var j=null;try{j=JSON.parse(t);}catch(e){}
+    if(!j)throw new Error("the sync server sent an unexpected reply (HTTP "+r.status+(/1102|exceeded/i.test(t)?", over its time limit":/1101|threw/i.test(t)?", it hit an error":"")+")");
+    if(!r.ok||j.error)throw new Error(j.error||("HTTP "+r.status));
+    return j;});})
   .then(function(j){
     var changed=false,m=syncMeta(),again=false;
     _syncApplying=true;

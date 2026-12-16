@@ -34,11 +34,21 @@ function indPut(room){var r=indLoad(),f=false;for(var i=0;i<r.length;i++)if(r[i]
 function indSelId(){var id=null;try{id=localStorage.getItem(IND_SEL);}catch(e){}var r=indLoad();if(id&&indRoom(id))return id;return r.length?r[0].id:null;}
 function indSetSel(id){try{localStorage.setItem(IND_SEL,id);}catch(e){}}
 // Day limits start from Preferences (kept to sensible indoor values); sleep limits from Sleep comfort
+// WHO Housing and health guidelines: no known health risk for healthy adults between 18° and 24°;
+// at least 18° in cold weather; under 24° at night in hot weather.
+var IND_WHO={lo:18,hi:24};
 function indNewRoom(type){
-  var lo=Math.max(16,Math.min(21,_tlo||18)),hi=Math.max(lo+3,Math.min(27,_thi||25));
   return{id:"r"+Date.now().toString(36),name:IND_TYPES[type]||"Room",type:type,win:true,eq:{},
-    day:{on:type!=="bedroom",lo:lo,hi:hi},
-    sleep:{on:type==="bedroom",lo:SLEEP_TLO,hi:SLEEP_THI},readings:[]};
+    day:{on:type!=="bedroom",lo:IND_WHO.lo,hi:IND_WHO.hi},
+    sleep:{on:type==="bedroom",lo:IND_WHO.lo,hi:IND_WHO.hi},
+    nights:{on:false,from:480,to:900},readings:[]};
+}
+// Asleep in this room: your sleep hours, or the day-sleep hours when you're on nights
+function indInWin(mn,f,t){return mn!=null&&f!==t&&(f<t?(mn>=f&&mn<t):(mn>=f||mn<t));}
+function indNights(room){return room.nights&&room.nights.on&&room.sleep&&room.sleep.on?room.nights:null;}
+function indAsleep(room,timeStr){
+  var mn=fcMin(timeStr),n=indNights(room);
+  return inSleep(mn)||(!!n&&indInWin(mn,n.from,n.to));
 }
 
 // ── Home forecast ──────────────────────────────────────────────────────────
@@ -196,6 +206,11 @@ function indModel(room){
     });
     if(bw){m.tauW=bw.tauW;m.c=bw.c;}
   }
+  // Readings taken with the aircon cooling: does the room reach the setting when it's hot out?
+  var ck=R.filter(function(x){return x.st==="cool"&&x.set!=null&&x.out!=null&&x.out>28;});
+  m.lag=0;m.nCool=ck.length;
+  if(ck.length>=2){var num=0,den=0;ck.forEach(function(x){var d=x.out-28,ex=Math.max(0,x.tin-x.set);num+=ex*d;den+=d*d;});
+    m.lag=den?Math.max(0,Math.min(0.6,num/den)):0;}
   return m;
 }
 
@@ -203,11 +218,18 @@ function indModel(room){
 // The range a room should be in at a forecast hour: sleeping limits during sleep hours,
 // day limits otherwise, or null when nobody needs it then
 function indBand(room,timeStr){
-  var mn=fcMin(timeStr),asleep=mn!=null&&(SLEEP_FROM<SLEEP_TO?(mn>=SLEEP_FROM&&mn<SLEEP_TO):(mn>=SLEEP_FROM||mn<SLEEP_TO));
+  var asleep=indAsleep(room,timeStr);
   if(asleep)return room.sleep&&room.sleep.on?{lo:room.sleep.lo,hi:room.sleep.hi,sleep:true}:null;
   return room.day&&room.day.on?{lo:room.day.lo,hi:room.day.hi,sleep:false}:null;
 }
 function indHas(room,k){return!!(room.eq&&room.eq[k]);}
+// The setting to suggest: a degree inside your limit (half a degree above the lower one for heat)
+function indCoolRec(b){return Math.round(b.hi-1);}
+function indHeatRec(b){return Math.round(b.lo+1);}
+// Where cooling holds the room: your usual setting if you've given one, else the suggestion,
+// plus however far the unit falls behind on hot afternoons (learned from readings with it on)
+function indCoolHold(room,m,b,out){var t=room.acSet!=null?room.acSet:indCoolRec(b);return t+(m.lag||0)*Math.max(0,out-28);}
+function indHeatHold(room,b){return room.heatSet!=null?room.heatSet:indHeatRec(b);}
 function indCanCool(room){return indHas(room,"rcac")||indHas(room,"portable");}
 function indHeaters(room){
   var h=[];
@@ -241,7 +263,7 @@ function indPlan(room,fc,aq){
   var hours=[],Rc=R,night=null,nightEnd=-1;
   // Nobody opens or shuts windows while asleep: at bedtime (or now, if it's already sleep
   // hours) the whole night is planned one way, windows open all night or shut all night.
-  var asleepAt=function(i){return inSleep(fcMin(H.time[i]));};
+  var asleepAt=function(i){return indAsleep(room,H.time[i]);};
   function planNight(s0,R0){
     var e=s0;while(e+1<=N&&asleepAt(i0+e+1))e++;
     var mode="closed";
@@ -283,19 +305,19 @@ function indPlan(room,fc,aq){
     var Rn=act==="window"?W:C;
     if(night&&night.mode==="window"){hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:true});R=Rn;continue;}
     // What's left for the equipment, in hours someone needs the room
-    if(band&&prevAct==="cool"&&act!=="window"&&eqm>band.hi-0.5&&Rn>band.hi-0.6){act="cool";Rn=band.hi-0.5;}
-    else if(band&&prevAct==="heat"&&act!=="window"&&eqm<band.lo+0.5&&Rn<band.lo+0.6){act="heat";Rn=band.lo+0.5;}
+    if(band&&prevAct==="cool"&&act!=="window"&&eqm>band.hi-0.5&&Rn>indCoolHold(room,m,band,out)-0.1){act="cool";Rn=Math.min(Rn,indCoolHold(room,m,band,out));}
+    else if(band&&prevAct==="heat"&&act!=="window"&&eqm<band.lo+0.5&&Rn<indHeatHold(room,band)+0.1){act="heat";Rn=Math.max(Rn,indHeatHold(room,band));}
     else if(band&&Rn>band.hi+0.3){
       var dp=(H.dew_point_2m||[])[i];
       var muggy=dp!=null&&dp>=18,canFan=indHas(room,"fan")&&!muggy&&Rn<=band.hi+2;
       if(canFan&&(room.fanFirst!==false||!indCanCool(room))){act="fan";}
-      else if(indCanCool(room)){act="cool";Rn=band.hi-0.5;}
+      else if(indCanCool(room)){act="cool";Rn=Math.min(Rn,indCoolHold(room,m,band,out));}
       else if(indHas(room,"evap")&&dp!=null&&dp<15){act="evap";Rn=Math.max(band.hi-1,Rn-5);}
       else if(indHas(room,"fan")&&Rn<=band.hi+2.5){act="fan";}
       else act="hot";
     }else if(band&&Rn<band.lo-0.3){
       act=indHeaters(room).length?"heat":"cold";
-      if(act==="heat")Rn=band.lo+0.5;
+      if(act==="heat")Rn=Math.max(Rn,indHeatHold(room,band));
     }
     hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:asleep});
     R=Rn;
@@ -390,9 +412,12 @@ function indAdvice(room,plan,fc){
     var nm=indHas(room,"rcac")?"air conditioner":"portable air conditioner";
     var afterFan=p.s>0&&H[p.s-1].act==="fan";
     var why="Without it the room would reach about "+indDeg(pk)+", over your "+indDeg(lim)+(seg[0].band.sleep?" for sleeping":"")+(afterFan?", too warm for the fan alone":"")+".";
+    var recC=indCoolRec(seg[0].band),setTxt=room.acSet==null?" Set it to "+indDeg(recC)+".":room.acSet>lim?" Your usual "+indDeg(room.acSet)+" setting lets the room go over your "+indDeg(lim)+"; "+indDeg(recC)+" keeps it inside.":"";
+    var lagMax=Math.max.apply(null,seg.map(function(h){return h.Rn-(room.acSet!=null?room.acSet:recC);}));
+    if(lagMax>=0.8)setTxt+=" On the hottest afternoons it can’t quite keep up: expect about "+indDeg(Math.max.apply(null,seg.map(function(h){return h.Rn;})))+".";
     var onAt=midSleep(p.s)?"Set the "+nm+"’s timer to come on at "+indHr(fc,H[p.s].i)+", and run it to "+indHr(fc,H[p.e].i+1):null;
     line("❄️",onAt||"Run the "+nm+" from "+(p.s===0?"now":lead?addH(p.s,1):indHr(fc,H[p.s].i))+" to "+indHr(fc,H[p.e].i+1),
-      why+(lead&&!onAt?" Starting an hour early lets it pre-cool, which uses less power than catching up.":"")+timerOff(p,"its")
+      why+setTxt+(lead&&!onAt?" Starting an hour early lets it pre-cool, which uses less power than catching up.":"")+timerOff(p,"its")
       +(indHas(room,"portable")&&!indHas(room,"rcac")?" Seal the window around the vent hose and keep the door shut.":""),"#2a7fb4",why);
   });
   indPeriods(H,"evap").forEach(function(p){cur=p.s;
@@ -419,6 +444,8 @@ function indAdvice(room,plan,fc){
     else if(dev==="fire"){head=(p.s===0?"Light the fire now":"Light the fire by "+start)+" — cold until "+indHr(fc,H[p.e].i+1);
       body+=" An open fire mostly warms the area in front of it and draws cold air in elsewhere, so close doors to other rooms.";}
     else{var nm=dev==="rcac"?"Air conditioner on heat":dev==="portableHeat"?"Portable unit on heat":"Heater";
+      var recH=indHeatRec(seg[0].band);
+      body+=room.heatSet==null?" Set it to "+indDeg(recH)+".":room.heatSet<lim?" Your usual "+indDeg(room.heatSet)+" setting leaves the room under your "+indDeg(lim)+"; "+indDeg(recH)+" keeps it inside.":"";
       head=midSleep(p.s)?nm+": set its timer to come on at "+indHr(fc,H[p.s].i)+" and run to "+indHr(fc,H[p.e].i+1):nm+" from "+start+" to "+indHr(fc,H[p.e].i+1);
       body+=timerOff(p,"its");
       if(dev==="rcac"&&indHas(room,"wood")&&seg.length<4)body+=" Reverse cycle suits a short top-up like this; for a long cold evening the wood heater is better value.";}
@@ -506,6 +533,16 @@ function openIndoors(){
   document.getElementById("pop-ov").classList.add("open");
   indRender();
 }
+function indNightsChip(room){
+  var n=room.nights||{on:false,from:480,to:900};
+  return"<button class='ind-nights"+(n.on?" on":"")+"' onclick='indToggleNights()' aria-pressed='"+(n.on?"true":"false")+"'>"
+    +"<span class='sw'><i></i></span><span><b>🌙 On nights</b> — "+(n.on?"also sleeping ":"sleeping ")+sleepFmt(n.from)+" – "+sleepFmt(n.to)+"</span></button>";
+}
+function indToggleNights(){
+  var room=indRoom(indSelId());if(!room)return;
+  room.nights=room.nights||{on:false,from:480,to:900};room.nights.on=!room.nights.on;
+  indPut(room);indRender(room.nights.on?"Planning for day sleep from "+sleepFmt(room.nights.from)+" to "+sleepFmt(room.nights.to)+", as well as your usual sleep hours.":"Back to your usual sleep hours.");
+}
 function indRender(msg){
   var body=document.getElementById("pop-body"),rooms=indLoad(),id=indSelId();
   if(!rooms.length){indEdit(null);return;}
@@ -520,6 +557,7 @@ function indRender(msg){
     var startTxt=plan.from==="reading"?"measured "+indAgo(plan.last.t):"estimated";
     var html="<div class='washing-reason ind'>"+tabs
       +(msg?"<div class='ind-msg'>"+msg+"</div>":"")
+      +(room.sleep&&room.sleep.on?indNightsChip(room):"")
       +"<div class='ind-now'><div><div class='ind-now-v'>"+indDeg1(now.R)+"</div><div class='ind-now-s'>"+indEsc(room.name)+" now, "+startTxt+"</div></div>"
       +"<div class='ind-now-o'>"+indDeg1(now.out)+"<span>outside"+(r.src==="wu"?" (station)":r.home.home?"":" here")+"</span></div></div>"
       +adv.map(function(a){return"<div class='ind-adv' style='border-color:"+hzRgba(a.col,0.45)+";background:"+hzRgba(a.col,0.08)+"'><div class='ind-adv-h' style='color:"+a.col+"'>"+a.icon+" "+a.head+"</div><div class='ind-adv-b'>"+a.body+"</div></div>";}).join("")
@@ -572,7 +610,7 @@ function indLog(){
     return{e:e,es:es,out:i>=0?T[i]:null};
   },function(){return{e:null,es:null,out:null};}).then(function(o){
     room=indRoom(id);if(!room)return;
-    room.readings=(room.readings||[]).concat([{t:Date.now(),tin:Math.round(tin*10)/10,rh:isNaN(rh)?null:Math.round(rh),st:st,out:o.out,e:o.e,es:o.es}]).slice(-IND_MAX);
+    room.readings=(room.readings||[]).concat([{t:Date.now(),tin:Math.round(tin*10)/10,rh:isNaN(rh)?null:Math.round(rh),st:st,out:o.out,e:o.e,es:o.es,set:st==="cool"?room.acSet:st==="heat"?room.heatSet:undefined}]).slice(-IND_MAX);
     indPut(room);
     indRender(o.e?"Saved. "+(st==="closed"?"Closed-up readings teach it the most.":st==="window"?"Window readings teach it how fast the room follows outside air.":"Kept for your history; readings with heating or cooling on aren’t used for learning."):"Saved, but the forecast wasn’t available, so this one can’t be used for learning.");
   });
@@ -597,7 +635,7 @@ function indEdit(id){
   var eq=Object.keys(IND_EQ).map(function(k){var E=IND_EQ[k];
     return"<label class='ind-eq"+(E.sub?" sub":"")+"' data-sub='"+(E.sub||"")+"'"+(E.sub&&!indHas(room,E.sub)?" style='display:none'":"")+"><input type='checkbox' id='ind-eq-"+k+"'"+((E.pref?room[k]!==false:indHas(room,k))?" checked":"")+" onchange='indEqSub()'/>"+E.n+"</label>";}).join("");
   var band=function(key,title,sub){var b=room[key];
-    return"<div class='ind-band'><label class='ind-eq'><input type='checkbox' id='ind-"+key+"-on'"+(b.on?" checked":"")+"/><b>"+title+"</b></label><div class='ind-hint'>"+sub+"</div>"
+    return"<div class='ind-band'><label class='ind-eq'><input type='checkbox' id='ind-"+key+"-on'"+(b.on?" checked":"")+" onchange='indEqSub()'/><b>"+title+"</b></label><div class='ind-hint'>"+sub+"</div>"
       +"<div class='ind-row'><label>From</label><input type='number' id='ind-"+key+"-lo' value='"+dv(b.lo)+"' step='1'/><span class='unit'>"+u+"</span><label style='flex:0 0 auto;margin-left:6px'>to</label><input type='number' id='ind-"+key+"-hi' value='"+dv(b.hi)+"' step='1'/><span class='unit'>"+u+"</span></div></div>";};
   document.getElementById("pop-ttl").textContent="Indoors 🏠";
   document.getElementById("pop-body").innerHTML="<div class='washing-reason ind'>"
@@ -608,13 +646,26 @@ function indEdit(id){
     +"<div class='ind-row'><label for='ind-face'>Main windows face</label><select id='ind-face'>"+Object.keys(IND_FACE).map(function(k){return"<option value='"+k+"'"+(indFace(room)===k?" selected":"")+">"+IND_FACE[k]+"</option>";}).join("")+"</select></div>"
     +"<label class='ind-eq'><input type='checkbox' id='ind-win'"+(room.win?" checked":"")+"/>Windows can be opened</label>"
     +"<div class='ind-sec'>Heating and cooling</div>"+eq
+    +"<div id='ind-sets'>"
+    +"<div class='ind-row' data-need='cool'><label for='ind-acset'>Aircon usually set to, cooling</label><input type='number' id='ind-acset' step='1' placeholder='—' value='"+(room.acSet!=null?dv(room.acSet):"")+"'/><span class='unit'>"+u+"</span></div>"
+    +"<div class='ind-row' data-need='heat'><label for='ind-heatset'>Usually set to, heating</label><input type='number' id='ind-heatset' step='1' placeholder='—' value='"+(room.heatSet!=null?dv(room.heatSet):"")+"'/><span class='unit'>"+u+"</span></div>"
+    +"<div class='ind-hint'>Optional. Leave blank and Indoors suggests a setting each time. If you fill it in, the chart follows what you actually use.</div></div>"
     +"<div class='ind-sec'>Comfortable range</div>"
+    +"<div class='ind-hint'>The World Health Organization finds no health risk for healthy adults between "+indDeg(18)+" and "+indDeg(24)+": at least "+indDeg(18)+" in cold weather, and under "+indDeg(24)+" at night in hot weather. Babies, older people and anyone unwell need it warmer in winter. <button class='share-btn' style='padding:2px 8px' onclick='indWHO()'>Use "+indDeg(18)+"–"+indDeg(24)+"</button></div>"
     +band("day","Daytime","Outside your sleep hours.")
     +band("sleep","Sleeping","During your sleep hours, "+sleepFmt(SLEEP_FROM)+" – "+sleepFmt(SLEEP_TO)+" (set in Preferences, Sleep comfort).")
+    +"<div class='ind-band' id='ind-nights-box'><b>Day sleep on night shift</b><div class='ind-hint'>Used when “On nights” is switched on in Indoors, on top of your usual sleep hours.</div>"
+    +"<div class='ind-row'><label>From</label><input type='time' id='ind-n-from' value='"+indHHMM((room.nights||{}).from!=null?room.nights.from:480)+"'/><label style='flex:0 0 auto;margin-left:6px'>to</label><input type='time' id='ind-n-to' value='"+indHHMM((room.nights||{}).to!=null?room.nights.to:900)+"'/></div></div>"
     +"<button class='btn btn-p' style='width:100%;margin-top:10px' onclick='indSaveRoom("+(isNew?"true":"false")+")'>"+(isNew?"Add room":"Save")+"</button>"
     +"<div class='ind-actions'>"+(indLoad().length?"<button class='share-btn' onclick='indRender()'>Cancel</button>":"")+(isNew?"":"<button class='share-btn' style='color:#c03020' onclick='indDelRoom(\""+room.id+"\")'>Delete room</button>")+"</div>"
     +"</div>";
   document.getElementById("pop-ov").classList.add("open");
+  indEqSub();
+}
+function indHHMM(m){var h=Math.floor(m/60),mi=m%60;return(h<10?"0":"")+h+":"+(mi<10?"0":"")+mi;}
+function indWHO(){
+  ["day","sleep"].forEach(function(k){
+    document.getElementById("ind-"+k+"-lo").value=Math.round(toDisp(18));document.getElementById("ind-"+k+"-hi").value=Math.round(toDisp(24));});
 }
 function indEqSub(){
   document.querySelectorAll(".ind-eq.sub").forEach(function(el){
@@ -623,6 +674,11 @@ function indEqSub(){
     if(on&&el.style.display==="none"&&pref)box.checked=true;   // a setting comes back ticked
     el.style.display=on?"":"none";if(!on)box.checked=false;
   });
+  var ck=function(k){var e=document.getElementById("ind-eq-"+k);return!!(e&&e.checked);};
+  var cool=ck("rcac")||ck("portable"),heat=ck("rcac")||ck("portableHeat");
+  document.querySelectorAll("#ind-sets [data-need]").forEach(function(r){r.style.display=(r.getAttribute("data-need")==="cool"?cool:heat)?"":"none";});
+  var sets=document.getElementById("ind-sets");if(sets)sets.style.display=cool||heat?"":"none";
+  var sl=document.getElementById("ind-sleep-on"),nb=document.getElementById("ind-nights-box");if(nb&&sl)nb.style.display=sl.checked?"":"none";
 }
 function indTypeChange(){
   var t=document.getElementById("ind-type").value,n=document.getElementById("ind-name");
@@ -645,6 +701,14 @@ function indSaveRoom(isNew){
     room[key].on=g("ind-"+key+"-on").checked;
   });
   if(bad){showToast("Each range needs a lower and a higher temperature");return;}
+  var opt=function(id){var v=g(id)&&g(id).value!==""?parseFloat(g(id).value):NaN;return isNaN(v)?null:Math.round((useFahrenheit?fromDisp(v):v)*2)/2;};
+  var cool=indHas(room,"rcac")||indHas(room,"portable"),heat=indHas(room,"rcac")||indHas(room,"portableHeat");
+  room.acSet=cool?opt("ind-acset"):null;room.heatSet=heat?opt("ind-heatset"):null;
+  if(room.acSet!=null&&(room.acSet<14||room.acSet>32)){showToast("That aircon setting looks wrong");return;}
+  if(room.heatSet!=null&&(room.heatSet<10||room.heatSet>30)){showToast("That heating setting looks wrong");return;}
+  var tm=function(id){var v=(g(id)&&g(id).value)||"";var mm=/^(\d\d):(\d\d)/.exec(v);return mm?+mm[1]*60+ +mm[2]:null;};
+  room.nights=room.nights||{on:false,from:480,to:900};
+  var nf=tm("ind-n-from"),nt=tm("ind-n-to");if(nf!=null)room.nights.from=nf;if(nt!=null)room.nights.to=nt;
   indPut(room);indSetSel(room.id);window._indEdit=null;
   indRender(isNew?"Room added. Log a reading whenever you can — it learns from each one.":"Saved.");
 }
