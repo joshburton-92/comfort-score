@@ -677,3 +677,12 @@ body.manual-mode #clim-card{display:none!important}
 .ind-nights.on{border-color:#5060c0;background:rgba(80,96,192,0.10)}
 .ind-nights.on .sw{background:#5060c0}.ind-nights.on .sw i{left:16px}
 .ind-row input[type=time]{flex:1 1 0;min-width:0}
+.ind-cwrap{display:flex;align-items:flex-start;margin-top:2px}
+.ind-axis{flex:0 0 auto;display:block}
+.ind-scroll{flex:1 1 0;width:0;min-width:0;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.ind-scroll .ind-chart{width:auto;max-width:none;margin-top:0}
+.ind-past{fill:rgba(120,130,150,0.08)}
+.ind-rdl{fill:none;stroke:var(--text-head);stroke-width:1;opacity:0.35;stroke-dasharray:1 2}
+.ind-rd{stroke:#fff;stroke-width:1.3}
+.ind-key .k-rd{width:8px;height:8px;border-radius:50%;background:#6a7f95;border:1.5px solid #fff;box-sizing:border-box}
+@media (prefers-color-scheme:dark){.ind-rd{stroke:#0e1a24}.ind-past{fill:rgba(255,255,255,0.04)}}
