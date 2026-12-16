@@ -306,7 +306,10 @@ function indPlan(room,fc,aq){
       var ii=i0+j,o=T[ii];if(o==null)break;
       var eq=m.a+m.b*o+m.g*S[ii]+(m.recent||0)*Math.exp(-j/12),bb=indBand(room,H.time[ii]);
       Rx=Rx+(eq-Rx)*kC;
-      if(bb&&(dir>0?Rx>bb.hi+0.2:Rx<bb.lo-0.2))return true;
+      if(bb){
+        var capHi=Math.max(bb.hi,indCoolHold(room,m,bb,o)),capLo=Math.min(bb.lo,indHeatHold(room,bb));
+        if(dir>0?Rx>capHi+0.2:Rx<capLo-0.2)return true;
+      }
       if(j>s0&&asleepAt(i0+s0)&&!asleepAt(ii))break;   // morning: you're up and can act again
     }
     return false;
@@ -326,7 +329,9 @@ function indPlan(room,fc,aq){
     }else if(room.win&&aim){
       var cost=function(x){var d=x>aim.hi?x-aim.hi:x<aim.lo?aim.lo-x:0;return d+0.05*Math.abs(x-(aim.lo+aim.hi)/2);};
       var why=indWinOk(fc,aq,i,W<C);
-      if(cost(W)<cost(C)-0.05){if(why)note=why;else act="window";}
+      // Once the windows are open they stay open through a lull, unless shutting is clearly better
+      var keepOpen=prevAct==="window"&&cost(W)<=cost(C)+0.4;
+      if(cost(W)<cost(C)-0.05||(keepOpen&&!why)){if(why)note=why;else act="window";}
     }
     var Rn=act==="window"?W:C;
     if(night&&night.mode==="window"){hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:true});R=Rn;continue;}
@@ -335,7 +340,7 @@ function indPlan(room,fc,aq){
     // already cool doesn't mean it's time to switch off; the unit's own thermostat idles it.
     if(band&&prevAct==="cool"&&act!=="window"&&indCanCool(room)&&wouldRebound(s,R,1)){act="cool";Rn=Math.min(Rn,indCoolHold(room,m,band,out));}
     else if(band&&prevAct==="heat"&&act!=="window"&&indHeaters(room).length&&wouldRebound(s,R,-1)){act="heat";Rn=Math.max(Rn,indHeatHold(room,band));}
-    else if(band&&Rn>band.hi+0.3){
+    else if(band&&Rn>Math.max(band.hi,indCanCool(room)?indCoolHold(room,m,band,out):band.hi)+0.3){
       var dp=(H.dew_point_2m||[])[i];
       var muggy=dp!=null&&dp>=18,canFan=indHas(room,"fan")&&!muggy&&Rn<=band.hi+2;
       if(canFan&&(room.fanFirst!==false||!indCanCool(room))){act="fan";}
@@ -393,7 +398,8 @@ function indAdvice(room,plan,fc){
   var wp=indPeriods(H,"window",0),wj=[];
   // A short break before opening up for the night is joined on: open once and leave them
   wp.forEach(function(p){var l=wj[wj.length-1];
-    if(l&&p.s-l.e-1<=1&&H[p.s].asleep)l.e=p.e;else wj.push({s:p.s,e:p.e});});
+    var gapOk=l&&p.s-l.e-1<=3&&H.slice(l.e+1,p.s).every(function(h){return!h.note&&h.band?h.out<=h.band.hi+1:!h.note;});
+    if(l&&(p.s-l.e-1<=1&&H[p.s].asleep||gapOk))l.e=p.e;else wj.push({s:p.s,e:p.e});});
   wj.forEach(function(p){cur=p.s;
     var a=H[p.s],b=H[p.e],lo=Math.min.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.out;}));
     var cool=a.out<a.R,overnight=H.slice(p.s,p.e+1).some(function(h){return h.asleep;});
@@ -411,7 +417,7 @@ function indAdvice(room,plan,fc){
   // Shut when it's hotter outside, if the windows aren't the advice right now
   cur=0;
   if(room.win&&H[0].act!=="window"&&H[0].out>H[0].R+1&&H[0].band){
-    var k=0;while(k<H.length&&H[k].out>H[k].R)k++;
+    var k=0;while(k<H.length&&H[k].out>H[k].R&&H[k].act!=="window")k++;
     line("🚪","Keep the windows and blinds shut"+(k<H.length?" until "+indHr(fc,H[Math.min(k,H.length-1)].i):""),"It’s "+indDeg(H[0].out)+" outside, warmer than the room.","#7a7000");
   }
   // Windows wanted but the weather said no
@@ -514,63 +520,93 @@ function indAdvice(room,plan,fc){
 // ── Chart: next 36 hours ───────────────────────────────────────────────────
 var IND_ACT={window:{c:"#1f9bb8",e:"🪟",n:"Windows open"},cool:{c:"#2a6fd0",e:"❄️",n:"Aircon on"},evap:{c:"#2aa0b0",e:"💧",n:"Evaporative cooler"},
   fan:{c:"#62a8d6",e:"🌀",n:"Fan on"},heat:{c:"#d06020",e:"🔥",n:"Heating on"},hot:{c:"#c03020",e:"🥵",n:"Too warm"},cold:{c:"#5060c0",e:"🥶",n:"Too cold"}};
-function indChart(plan,fc){
+// The chart: the last 24 hours (outside, and the readings you logged) and the next 36 (the plan).
+// It scrolls sideways; it opens at "Now", with history to the left.
+var IND_RCOL={closed:"#6a7f95",window:"#1f9bb8",cool:"#2a6fd0",heat:"#d06020"};
+function indChart(plan,fc,room){
   var H=plan.hours;if(H.length<3)return"";
-  var W=340,top=26,Ht=176,pl=28,pr=8,pb=30,vals=[];
-  H.forEach(function(h){vals.push(h.Rn,h.Rc,h.out);if(h.band)vals.push(h.band.lo,h.band.hi);});
+  var T=fc.hourly.temperature_2m,i0=H[0].i,PAST=Math.min(24,i0),P=[];
+  for(var k=-PAST;k<0;k++){var t=fc.hourly.time[i0+k];if(T[i0+k]==null)continue;P.push({k:k,i:i0+k,t:t,out:T[i0+k],band:indBand(room,t),asleep:indAsleep(room,t)});}
+  var now=Date.now(),rd=(room.readings||[]).filter(function(r){return now-r.t<=PAST*3600000+1800000;})
+    .map(function(r){return{h:(r.t-now)/3600000,tin:r.tin,st:r.st,t:r.t};});
+  var all=P.concat(H.map(function(h,k){return{k:k,i:h.i,t:h.t,out:h.out,band:h.band,asleep:h.asleep,f:h};}));
+  var vals=[];all.forEach(function(h){vals.push(h.out);if(h.band)vals.push(h.band.lo,h.band.hi);if(h.f)vals.push(h.f.Rn,h.f.Rc);});
+  rd.forEach(function(r){vals.push(r.tin);});
   var lo=Math.floor(Math.min.apply(null,vals))-1,hi=Math.ceil(Math.max.apply(null,vals))+1;
-  var n=H.length,x=function(k){return pl+(W-pl-pr)*k/(n-1);},y=function(v){return top+(Ht-top-pb)*(hi-v)/(hi-lo);};
-  var yB=Ht-pb,s="<svg viewBox='0 0 "+W+" "+Ht+"' class='ind-chart' id='ind-chart' role='img' aria-label='Room temperature over the next 36 hours, with what to do when'>";
-  // night shading
-  H.forEach(function(h,k){if(!h.asleep||k===n-1)return;
-    s+="<rect x='"+x(k).toFixed(1)+"' y='"+top+"' width='"+(x(k+1)-x(k)+0.3).toFixed(1)+"' height='"+(yB-top)+"' class='ind-night'/>";});
-  // comfortable range
-  H.forEach(function(h,k){if(!h.band||k===n-1)return;
-    s+="<rect x='"+x(k).toFixed(1)+"' y='"+y(h.band.hi).toFixed(1)+"' width='"+(x(k+1)-x(k)+0.3).toFixed(1)+"' height='"+(y(h.band.lo)-y(h.band.hi)).toFixed(1)+"' class='ind-band'/>";});
-  // grid, temperatures
-  for(var v=Math.ceil(lo/5)*5;v<=hi;v+=5)s+="<line x1='"+pl+"' x2='"+(W-pr)+"' y1='"+y(v).toFixed(1)+"' y2='"+y(v).toFixed(1)+"' class='gl'/><text x='"+(pl-4)+"' y='"+(y(v)+3).toFixed(1)+"' class='tk' text-anchor='end'>"+indDeg(v)+"</text>";
-  // times; the day's name at midnight
-  H.forEach(function(h,k){var hr=parseInt(h.t.slice(11,13),10);if(hr%6!==0)return;
+  var pxh=9,x0=16,n=H.length,Wp=x0+(PAST+n-1)*pxh+8,top=26,Ht=176,pb=30,yB=Ht-pb;
+  var x=function(k){return x0+(k+PAST)*pxh;},y=function(v){return top+(yB-top)*(hi-v)/(hi-lo);};
+  var s="<svg viewBox='0 0 "+Wp+" "+Ht+"' class='ind-chart' id='ind-chart' role='img' aria-label='Room temperature: the last 24 hours and the next 36'>";
+  // nights, comfortable range, history tint
+  all.forEach(function(h){if(h.asleep)s+="<rect x='"+x(h.k).toFixed(1)+"' y='"+top+"' width='"+(pxh+0.3)+"' height='"+(yB-top)+"' class='ind-night'/>";});
+  all.forEach(function(h){if(h.band)s+="<rect x='"+x(h.k).toFixed(1)+"' y='"+y(h.band.hi).toFixed(1)+"' width='"+(pxh+0.3)+"' height='"+(y(h.band.lo)-y(h.band.hi)).toFixed(1)+"' class='ind-band'/>";});
+  if(PAST)s+="<rect x='"+x0+"' y='"+top+"' width='"+(x(0)-x0)+"' height='"+(yB-top)+"' class='ind-past'/><text x='"+(x(0)-4)+"' y='"+(top+9)+"' class='tk' text-anchor='end'>Earlier</text>";
+  for(var v=Math.ceil(lo/5)*5;v<=hi;v+=5)s+="<line x1='"+x0+"' x2='"+(Wp-8)+"' y1='"+y(v).toFixed(1)+"' y2='"+y(v).toFixed(1)+"' class='gl'/>";
+  all.forEach(function(h){var hr=parseInt(h.t.slice(11,13),10);if(hr%6!==0)return;
     var lab=hr===0?new Date(Date.parse(h.t.slice(0,10))).toLocaleDateString("en-AU",{weekday:"short",timeZone:"UTC"}):fcHourLabel(fc,h.i);
-    s+="<line x1='"+x(k).toFixed(1)+"' x2='"+x(k).toFixed(1)+"' y1='"+yB+"' y2='"+(yB+3)+"' class='gl'/><text x='"+x(k).toFixed(1)+"' y='"+(yB+13)+"' class='tk"+(hr===0?" day":"")+"' text-anchor='middle'>"+lab+"</text>";});
-  s+="<text x='"+(W-pr)+"' y='"+(yB+26)+"' class='tk moon' text-anchor='end'>shaded = your sleep hours</text>";
-  // what to do, as a labelled strip along the top
-  Object.keys(IND_ACT).forEach(function(a){
-    var A=IND_ACT[a];
+    s+="<line x1='"+x(h.k).toFixed(1)+"' x2='"+x(h.k).toFixed(1)+"' y1='"+yB+"' y2='"+(yB+3)+"' class='gl'/><text x='"+x(h.k).toFixed(1)+"' y='"+(yB+13)+"' class='tk"+(hr===0?" day":"")+"' text-anchor='middle'>"+lab+"</text>";});
+  // what to do, along the top (future only)
+  Object.keys(IND_ACT).forEach(function(a){var A=IND_ACT[a];
     indPeriods(H,a,a==="heat"?4:a==="window"?0:2).forEach(function(p){
-      var x0=x(p.s),x1=x(Math.min(n-1,p.e+1)),wd=x1-x0;
-      if(wd<18){x0=Math.max(pl,(x0+x1)/2-9);wd=18;}
-      s+="<rect x='"+x0.toFixed(1)+"' y='4' width='"+wd.toFixed(1)+"' height='16' rx='5' fill='"+A.c+"' opacity='0.92'/>"
-        +"<text x='"+(x0+wd/2).toFixed(1)+"' y='15.5' class='ind-strip' text-anchor='middle'>"+A.e+(wd>=74?" "+A.n:"")+"</text>";
-    });
-  });
-  // lines
+      var xa=x(p.s),xb=x(Math.min(n-1,p.e+1)),wd=xb-xa;if(wd<18){xa=Math.max(x(0),(xa+xb)/2-9);wd=18;}
+      s+="<rect x='"+xa.toFixed(1)+"' y='4' width='"+wd.toFixed(1)+"' height='16' rx='5' fill='"+A.c+"' opacity='0.92'/><text x='"+(xa+wd/2).toFixed(1)+"' y='15.5' class='ind-strip' text-anchor='middle'>"+A.e+(wd>=74?" "+A.n:"")+"</text>";});});
+  // outside, past and future
+  s+="<path d='"+all.map(function(h,j){return(j?"L":"M")+x(h.k).toFixed(1)+" "+y(h.out).toFixed(1);}).join("")+"' class='ind-out'/>";
   var path=function(key,cls){return"<path d='"+H.map(function(h,k){return(k?"L":"M")+x(k).toFixed(1)+" "+y(h[key]).toFixed(1);}).join("")+"' class='"+cls+"'/>";};
-  s+=path("out","ind-out")+path("Rc","ind-rc")+path("Rn","ind-rn");
-  // now
-  s+="<line x1='"+x(0)+"' x2='"+x(0)+"' y1='"+top+"' y2='"+yB+"' class='ind-nowl'/><text x='"+(x(0)+3)+"' y='"+(top+9)+"' class='tk now'>Now</text>";
-  // tap marker
-  s+="<g id='ind-cur' style='display:none'><line y1='"+top+"' y2='"+yB+"' class='ind-curl'/><circle r='3.5' class='ind-curd'/></g>";
-  s+="<rect x='"+pl+"' y='0' width='"+(W-pl-pr)+"' height='"+Ht+"' fill='transparent' style='touch-action:pan-y;cursor:crosshair'/>";
-  window._indChart={H:H,fc:fc,x:x,y:y,W:W,pl:pl,pr:pr,n:n};
-  return"<div class='ind-sec'>The next 36 hours</div><div class='ind-read' id='ind-read'>Tap or drag across the chart to see any hour.</div>"+s
-    +"</svg><div class='ind-key'><span><i class='k-rn'></i>Room, if you follow the advice</span><span><i class='k-rc'></i>Room, if you do nothing</span><span><i class='k-out'></i>Outside</span><span><i class='k-band'></i>Your comfortable range</span></div>";
-}
-// Reading any hour off the chart
-function indChartBind(){
-  var svg=document.getElementById("ind-chart"),C=window._indChart;if(!svg||!C)return;
-  function show(ev){
-    var r=svg.getBoundingClientRect(),px=(ev.clientX-r.left)*C.W/r.width;
-    var k=Math.round((px-C.pl)/((C.W-C.pl-C.pr)/(C.n-1)));k=Math.max(0,Math.min(C.n-1,k));
-    var h=C.H[k],A=IND_ACT[h.act],g=document.getElementById("ind-cur");
-    g.style.display="";g.querySelector("line").setAttribute("x1",C.x(k));g.querySelector("line").setAttribute("x2",C.x(k));
-    g.querySelector("circle").setAttribute("cx",C.x(k));g.querySelector("circle").setAttribute("cy",C.y(h.Rn));
-    document.getElementById("ind-read").innerHTML="<b>"+(k===0?"Now":indHr(C.fc,h.i))+"</b> · room <b>"+indDeg(h.Rn)+"</b>"
-      +(Math.abs(h.Rn-h.Rc)>=0.5?" ("+indDeg(h.Rc)+" if you do nothing)":"")+" · outside "+indDeg(h.out)
-      +(A?" · "+A.e+" "+A.n.toLowerCase():h.act==="closed"?" · shut":"")+(h.asleep?" · 🌙":"");
+  s+=path("Rc","ind-rc")+path("Rn","ind-rn");
+  // your readings, joined up, coloured by what was running
+  if(rd.length){
+    if(rd.length>1)s+="<path d='"+rd.map(function(r,j){return(j?"L":"M")+(x(0)+r.h*pxh).toFixed(1)+" "+y(r.tin).toFixed(1);}).join("")+"' class='ind-rdl'/>";
+    rd.forEach(function(r){s+="<circle cx='"+(x(0)+r.h*pxh).toFixed(1)+"' cy='"+y(r.tin).toFixed(1)+"' r='3.6' fill='"+(IND_RCOL[r.st]||"#6a7f95")+"' class='ind-rd'/>";});
   }
-  svg.addEventListener("pointerdown",function(e){show(e);svg.setPointerCapture&&svg.setPointerCapture(e.pointerId);});
-  svg.addEventListener("pointermove",function(e){if(e.buttons||e.pointerType==="mouse")show(e);});
+  s+="<line x1='"+x(0)+"' x2='"+x(0)+"' y1='"+top+"' y2='"+yB+"' class='ind-nowl'/><text x='"+(x(0)+3)+"' y='"+(top+9)+"' class='tk now'>Now</text>";
+  s+="<text x='"+(Wp-8)+"' y='"+(yB+26)+"' class='tk moon' text-anchor='end'>shaded = sleep hours</text>";
+  s+="<g id='ind-cur' style='display:none'><line y1='"+top+"' y2='"+yB+"' class='ind-curl'/><circle r='3.5' class='ind-curd'/></g></svg>";
+  // temperatures stay put on the left while the chart scrolls
+  var ax="<svg viewBox='0 0 26 "+Ht+"' class='ind-axis' id='ind-axis'>";
+  for(var v2=Math.ceil(lo/5)*5;v2<=hi;v2+=5)ax+="<text x='24' y='"+(y(v2)+3).toFixed(1)+"' class='tk' text-anchor='end'>"+indDeg(v2)+"</text>";
+  ax+="</svg>";
+  window._indChart={H:H,P:P,rd:rd,fc:fc,x0:x0,pxh:pxh,PAST:PAST,n:n,Wp:Wp,Ht:Ht,y:y};
+  return"<div class='ind-sec'>Last 24 hours and next 36</div><div class='ind-read' id='ind-read'>Tap the chart to see any hour. Swipe right for the last 24 hours.</div>"
+    +"<div class='ind-cwrap'>"+ax+"<div class='ind-scroll' id='ind-scroll'>"+s+"</div></div>"
+    +"<div class='ind-key'><span><i class='k-rn'></i>Room, if you follow the advice</span><span><i class='k-rc'></i>Room, if you do nothing</span><span><i class='k-out'></i>Outside</span>"
+    +"<span><i class='k-rd'></i>Your readings</span><span><i class='k-band'></i>Your comfortable range</span></div>";
+}
+// Size the chart to the screen, open it at "Now", and read off any hour that's tapped
+function indChartBind(){
+  var svg=document.getElementById("ind-chart"),sc=document.getElementById("ind-scroll"),ax=document.getElementById("ind-axis"),C=window._indChart;
+  if(!svg||!sc||!C)return;
+  var scale=1;
+  function size(first){
+    var wrap=sc.parentNode,vis=Math.max(200,wrap.clientWidth-30);scale=vis/(36*C.pxh+14);
+    ax.setAttribute("width",(26*scale).toFixed(0));ax.setAttribute("height",(C.Ht*scale).toFixed(0));
+    svg.setAttribute("width",(C.Wp*scale).toFixed(0));svg.setAttribute("height",(C.Ht*scale).toFixed(0));
+    if(first)sc.scrollLeft=Math.max(0,(C.x0+(C.PAST-1.5)*C.pxh)*scale);
+  }
+  size(true);requestAnimationFrame(function(){size(true);});
+  window.addEventListener("resize",function(){if(document.body.contains(svg))size(false);});
+  function show(ev){
+    var r=svg.getBoundingClientRect(),u=(ev.clientX-r.left)/scale;
+    var k=Math.round((u-C.x0)/C.pxh)-C.PAST;k=Math.max(-C.PAST,Math.min(C.n-1,k));
+    var g=document.getElementById("ind-cur"),gx=C.x0+(k+C.PAST)*C.pxh,txt,cy;
+    if(k>=0){
+      var h=C.H[k],A=IND_ACT[h.act];cy=C.y(h.Rn);
+      txt="<b>"+(k===0?"Now":indHr(C.fc,h.i))+"</b> · room <b>"+indDeg(h.Rn)+"</b>"+(Math.abs(h.Rn-h.Rc)>=0.5?" ("+indDeg(h.Rc)+" if you do nothing)":"")
+        +" · outside "+indDeg(h.out)+(A?" · "+A.e+" "+A.n.toLowerCase():h.act==="closed"?" · shut":"")+(h.asleep?" · 🌙":"");
+    }else{
+      var ph=null;C.P.forEach(function(q){if(q.k===k)ph=q;});
+      var near=null;C.rd.forEach(function(q){if(Math.abs(q.h-k)<=0.75&&(!near||Math.abs(q.h-k)<Math.abs(near.h-k)))near=q;});
+      cy=near?C.y(near.tin):ph?C.y(ph.out):null;
+      var lab=ph?fcHourLabel(C.fc,ph.i)+(fcMin(ph.t)>placeMinNow(C.fc)?" yesterday":""):"";
+      txt="<b>"+lab+"</b>"+(ph?" · outside "+indDeg(ph.out):"")
+        +(near?" · you logged <b>"+indDeg1(near.tin)+"</b> at "+new Date(near.t).toLocaleTimeString("en-AU",{hour:"numeric",minute:"2-digit"}).replace(" ","")+" ("+((IND_ST[near.st]||"").toLowerCase()||"closed up")+")":"")+(ph&&ph.asleep?" · 🌙":"");
+    }
+    g.style.display="";var ln=g.querySelector("line"),c=g.querySelector("circle");
+    ln.setAttribute("x1",gx);ln.setAttribute("x2",gx);c.setAttribute("cx",gx);
+    if(cy!=null){c.setAttribute("cy",cy);c.style.display="";}else c.style.display="none";
+    document.getElementById("ind-read").innerHTML=txt;
+  }
+  svg.addEventListener("click",show);
+  svg.addEventListener("pointermove",function(e){if(e.pointerType==="mouse"&&e.buttons)show(e);});
 }
 
 // ── Popup ──────────────────────────────────────────────────────────────────
@@ -609,7 +645,7 @@ function indRender(msg){
       +"<div class='ind-now'><div><div class='ind-now-v'>"+indDeg1(now.R)+"</div><div class='ind-now-s'>"+indEsc(room.name)+" now, "+startTxt+"</div></div>"
       +"<div class='ind-now-o'>"+indDeg1(now.out)+"<span>outside"+(r.src==="wu"?" (station)":r.home.home?"":" here")+"</span></div></div>"
       +adv.map(function(a){return"<div class='ind-adv' style='border-color:"+hzRgba(a.col,0.45)+";background:"+hzRgba(a.col,0.08)+"'><div class='ind-adv-h' style='color:"+a.col+"'>"+a.icon+" "+a.head+"</div><div class='ind-adv-b'>"+a.body+"</div></div>";}).join("")
-      +indChart(plan,r.fc)
+      +indChart(plan,r.fc,room)
       +"<div class='ind-sec'>Log a reading</div>"+indLogForm()
       +"<div class='ind-model'>"+indModelText(room,m,r.home,r)+"</div>"
       +"<div class='ind-actions'><button class='share-btn' onclick='indEdit(\""+room.id+"\")'>Edit room</button>"+((room.readings||[]).length?"<button class='share-btn' onclick='indHistory(\""+room.id+"\")'>Readings ("+room.readings.length+")</button>":"")+"</div>"
