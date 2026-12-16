@@ -206,6 +206,12 @@ function indModel(room){
     });
     if(bw){m.tauW=bw.tauW;m.c=bw.c;}
   }
+  // The last few closed-up readings: if the room is running warmer or cooler than the model says
+  // today, carry that into the next few hours (it fades out over about half a day)
+  var now=Date.now(),wsum=0,rsum=0;
+  cl.forEach(function(x){var age=(now-x.t)/3600000;if(age>12||x.e[m.tau]==null)return;
+    var w=Math.exp(-age/4),res=x.tin-(m.a+m.b*x.e[m.tau]+m.g*sv(x,m.tau));wsum+=w;rsum+=w*res;});
+  m.recent=cl.length>=4&&wsum>0?Math.max(-4,Math.min(4,rsum/wsum)):0;
   // Readings taken with the aircon cooling: does the room reach the setting when it's hot out?
   var ck=R.filter(function(x){return x.st==="cool"&&x.set!=null&&x.out!=null&&x.out>28;});
   m.lag=0;m.nCool=ck.length;
@@ -258,8 +264,10 @@ function indPlan(room,fc,aq){
   var S=indSunSeries(fc,m.face,fc.latitude!=null?fc.latitude:-35);
   var kC=1-Math.exp(-1/m.tau),kW=1-Math.exp(-1/m.tauW),N=Math.min(36,T.length-1-i0);
   // Where the room starts: a recent reading, carried forward as closed-up, or the closed-up model
-  var R=m.a+m.b*indEma(T,i0,m.tau)+m.g*indEma(S,i0,m.tau),from="model",last=(room.readings||[]).slice(-1)[0];
-  if(last&&Date.now()-last.t<3*3600000){R=last.tin;from="reading";}
+  var R=m.a+m.b*indEma(T,i0,m.tau)+m.g*indEma(S,i0,m.tau)+(m.recent||0),from="model",last=(room.readings||[]).slice(-1)[0];
+  // What's running now, from your latest reading: the plan carries on from there
+  var curSt=null;
+  if(last&&Date.now()-last.t<3*3600000){R=last.tin;from="reading";curSt=last.st;}
   var hours=[],Rc=R,night=null,nightEnd=-1;
   // Nobody opens or shuts windows while asleep: at bedtime (or now, if it's already sleep
   // hours) the whole night is planned one way, windows open all night or shut all night.
@@ -289,9 +297,9 @@ function indPlan(room,fc,aq){
     var i=i0+s,out=T[i];if(out==null)break;
     var band=indBand(room,H.time[i]),aim=band;
     if(!aim)for(var j=1;j<=6&&i+j<T.length;j++){aim=indBand(room,H.time[i+j]);if(aim)break;}
-    var eqm=m.a+m.b*out+m.g*S[i];
+    var eqm=m.a+m.b*out+m.g*S[i]+(m.recent||0)*Math.exp(-s/12);
     var C=R+(eqm-R)*kC,W=R+(out+m.c-R)*kW,act="closed",note=null;
-    var prevAct=hours.length?hours[hours.length-1].act:null,asleep=asleepAt(i);
+    var prevAct=hours.length?hours[hours.length-1].act:(curSt==="cool"||curSt==="heat"?curSt:null),asleep=asleepAt(i);
     Rc=Rc+(eqm-Rc)*kC;
     if(asleep&&s>nightEnd){night=planNight(s,R);nightEnd=night.end;}
     if(!asleep)night=null;
@@ -305,8 +313,10 @@ function indPlan(room,fc,aq){
     var Rn=act==="window"?W:C;
     if(night&&night.mode==="window"){hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:true});R=Rn;continue;}
     // What's left for the equipment, in hours someone needs the room
-    if(band&&prevAct==="cool"&&act!=="window"&&eqm>band.hi-0.5&&Rn>indCoolHold(room,m,band,out)-0.1){act="cool";Rn=Math.min(Rn,indCoolHold(room,m,band,out));}
-    else if(band&&prevAct==="heat"&&act!=="window"&&eqm<band.lo+0.5&&Rn<indHeatHold(room,band)+0.1){act="heat";Rn=Math.max(Rn,indHeatHold(room,band));}
+    // Once on, it stays on while the room would drift past your limit with it off. A room that's
+    // already cool doesn't mean it's time to switch off; the unit's own thermostat idles it.
+    if(band&&prevAct==="cool"&&act!=="window"&&eqm>band.hi-0.5&&indCanCool(room)){act="cool";Rn=Math.min(Rn,indCoolHold(room,m,band,out));}
+    else if(band&&prevAct==="heat"&&act!=="window"&&eqm<band.lo+0.5&&indHeaters(room).length){act="heat";Rn=Math.max(Rn,indHeatHold(room,band));}
     else if(band&&Rn>band.hi+0.3){
       var dp=(H.dew_point_2m||[])[i];
       var muggy=dp!=null&&dp>=18,canFan=indHas(room,"fan")&&!muggy&&Rn<=band.hi+2;
@@ -322,7 +332,7 @@ function indPlan(room,fc,aq){
     hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:asleep});
     R=Rn;
   }
-  return{m:m,hours:hours,from:from,last:last};
+  return{m:m,hours:hours,from:from,last:last,curSt:curSt};
 }
 // Consecutive hours with the same action, as periods
 function indPeriods(hours,act,gap){
@@ -415,6 +425,13 @@ function indAdvice(room,plan,fc){
     var recC=indCoolRec(seg[0].band),setTxt=room.acSet==null?" Set it to "+indDeg(recC)+".":room.acSet>lim?" Your usual "+indDeg(room.acSet)+" setting lets the room go over your "+indDeg(lim)+"; "+indDeg(recC)+" keeps it inside.":"";
     var lagMax=Math.max.apply(null,seg.map(function(h){return h.Rn-(room.acSet!=null?room.acSet:recC);}));
     if(lagMax>=0.8)setTxt+=" On the hottest afternoons it can’t quite keep up: expect about "+indDeg(Math.max.apply(null,seg.map(function(h){return h.Rn;})))+".";
+    if(p.s===0&&plan.curSt==="cool"){
+      var tOff=H.slice(0,p.e+1).reduce(function(a,h){return Math.max(a,h.out);},-99);
+      line("❄️","Keep the "+nm+" on until "+indHr(fc,H[p.e].i+1),
+        "It’s brought the room to "+indDeg(H[0].R)+", but outside "+(H[0].out>=H[0].R?"is still "+indDeg(H[0].out):"stays warm")+(tOff>H[0].out+0.5?", peaking at "+indDeg(tOff):"")+". Switched off now, the room would climb back to about "+indDeg(pk)+"."
+        +setTxt+timerOff(p,"its"),"#2a7fb4","Keep it on: off now, the room would climb back to about "+indDeg(pk)+".");
+      return;
+    }
     var onAt=midSleep(p.s)?"Set the "+nm+"’s timer to come on at "+indHr(fc,H[p.s].i)+", and run it to "+indHr(fc,H[p.e].i+1):null;
     line("❄️",onAt||"Run the "+nm+" from "+(p.s===0?"now":lead?addH(p.s,1):indHr(fc,H[p.s].i))+" to "+indHr(fc,H[p.e].i+1),
       why+setTxt+(lead&&!onAt?" Starting an hour early lets it pre-cool, which uses less power than catching up.":"")+timerOff(p,"its")
@@ -436,6 +453,11 @@ function indAdvice(room,plan,fc){
   indPeriods(H,"heat",4).forEach(function(p){cur=p.s;
     var seg=H.slice(p.s,p.e+1),lowR=Math.min.apply(null,seg.map(function(h){return h.Rc;})),minOut=Math.min.apply(null,seg.map(function(h){return h.out;}));
     var dev=indPickHeat(room,seg.length,minOut),E=IND_EQ[dev],lim=seg[0].band.lo,start=p.s===0?"now":addH(p.s,E.lead);
+    if(p.s===0&&plan.curSt==="heat"){
+      line(E.e||"🔥","Keep the heating going until "+indHr(fc,H[p.e].i+1),
+        "The room’s at "+indDeg(H[0].R)+" with it on. Off now, it would drop to about "+indDeg(lowR)+", under your "+indDeg(lim)+(seg[0].band.sleep?" for sleeping":"")+"."+timerOff(p,"its"),"#b05010");
+      return;
+    }
     // A fire can't be lit in your sleep: light it before bed instead
     if((dev==="wood"||dev==="fire")&&midSleep(p.s)){var bb=bedBefore(p.s);start="bedtime ("+indHr(fc,H[Math.max(0,bb-1)].i+1)+")";}
     var head,body="Without it the room would drop to about "+indDeg(lowR)+", under your "+indDeg(lim)+(seg[0].band.sleep?" for sleeping":"")+".";
