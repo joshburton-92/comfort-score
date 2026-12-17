@@ -1,6 +1,13 @@
 // Comfort Score · init.js — start-up: runs last
 // Loaded by index.html (classic script, deferred, in a fixed order). All names are global.
 // ── Init ───────────────────────────────────────────────────────────────────
+// The loading screen goes once the first score is drawn (or a load fails and says why)
+(function(){
+  var rs=renderScore;renderScore=function(){var r=rs.apply(this,arguments);if(window.appReady)appReady();return r;};
+  var os=openSearch;openSearch=function(){if(window.appReady)appReady();return os.apply(this,arguments);};
+  var st=document.getElementById("live-status");
+  if(st&&window.MutationObserver)new MutationObserver(function(){if(/fail|error|denied|couldn/i.test(st.textContent)&&window.appReady)appReady();}).observe(st,{childList:true,characterData:true,subtree:true});
+})();
 initRainPref();
 buildSettings();
 climReady();

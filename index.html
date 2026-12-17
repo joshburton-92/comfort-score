@@ -15,11 +15,76 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
-<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet"/>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" media="print" onload="this.media='all'"/>
+<noscript><link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet"/></noscript>
+<!-- Loading screen: drawn from this page alone, before anything else arrives -->
+<script>try{var _th=localStorage.getItem("comfort_theme")||"auto";document.documentElement.setAttribute("data-theme",_th==="dark"||(_th==="auto"&&matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light");}catch(e){}</script>
+<style>
+html[data-theme=light],html[data-theme=light] body{background:#a8d8ea}
+html[data-theme=dark],html[data-theme=dark] body{background:#0d1e2e}
+#splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;overflow:hidden;
+  font-family:Nunito,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;transition:opacity .4s ease;color:#16506e;
+  background:radial-gradient(ellipse 70% 45% at 20% 12%,rgba(255,255,255,.75),rgba(255,255,255,0) 70%),
+    radial-gradient(ellipse 60% 40% at 85% 90%,rgba(190,245,215,.8),rgba(190,245,215,0) 70%),
+    linear-gradient(160deg,#cce8f7 0%,#a8d8ea 35%,#b8e8c8 70%,#d4f0e0 100%)}
+html[data-theme=dark] #splash{color:#cfe9f6;
+  background:radial-gradient(ellipse 70% 45% at 20% 12%,rgba(80,170,220,.22),rgba(80,170,220,0) 70%),
+    radial-gradient(ellipse 60% 40% at 85% 90%,rgba(60,170,120,.18),rgba(60,170,120,0) 70%),
+    linear-gradient(160deg,#0d1e2e 0%,#102030 35%,#0e2018 70%,#0f2220 100%)}
+#splash.gone{opacity:0;pointer-events:none}
+/* the glass bubble, its spinning aqua ring, and the shine on top */
+#splash .sp-orb{position:relative;width:148px;height:148px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(circle at 50% 38%,rgba(255,255,255,.55),rgba(255,255,255,.12) 55%,rgba(120,200,240,.18) 100%);
+  border:1px solid rgba(255,255,255,.75);box-shadow:0 14px 40px rgba(20,90,140,.25),inset 0 -10px 24px rgba(60,160,220,.25),inset 0 2px 6px rgba(255,255,255,.8)}
+html[data-theme=dark] #splash .sp-orb{background:radial-gradient(circle at 50% 38%,rgba(255,255,255,.16),rgba(255,255,255,.04) 55%,rgba(40,140,200,.15) 100%);
+  border-color:rgba(160,220,255,.35);box-shadow:0 14px 40px rgba(0,0,0,.45),inset 0 -10px 24px rgba(40,140,200,.25),inset 0 2px 6px rgba(255,255,255,.18)}
+#splash .sp-ring{position:absolute;inset:-9px;border-radius:50%;
+  background:conic-gradient(from 0deg,rgba(40,190,230,0) 0deg,rgba(40,190,230,.15) 120deg,#2bc0e8 260deg,#7fe6c4 330deg,rgba(255,255,255,.95) 356deg,rgba(40,190,230,0) 360deg);
+  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px));mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px));
+  animation:spspin 1.15s linear infinite;filter:drop-shadow(0 0 6px rgba(60,200,240,.55))}
+#splash .sp-orb img{width:78px;height:78px;border-radius:20px;box-shadow:0 6px 16px rgba(10,60,100,.25)}
+#splash .sp-shine{position:absolute;top:9px;left:24px;right:24px;height:52px;border-radius:50% 50% 45% 45%/60% 60% 40% 40%;
+  background:linear-gradient(180deg,rgba(255,255,255,.85),rgba(255,255,255,0));pointer-events:none}
+html[data-theme=dark] #splash .sp-shine{background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0))}
+#splash .sp-name{font-size:26px;font-weight:800;letter-spacing:.01em;text-shadow:0 1px 0 rgba(255,255,255,.7),0 0 18px rgba(255,255,255,.6)}
+html[data-theme=dark] #splash .sp-name{text-shadow:0 0 18px rgba(80,190,240,.35)}
+#splash .sp-msg{font-size:16px;font-weight:800;opacity:.8;min-height:22px;display:flex;align-items:baseline}
+#splash .sp-msg b{display:inline-block;width:1.2em;text-align:left;font-weight:800}
+#splash .sp-msg b i{font-style:normal;opacity:0;animation:spdot 1.4s infinite}
+#splash .sp-msg b i:nth-child(2){animation-delay:.2s}#splash .sp-msg b i:nth-child(3){animation-delay:.4s}
+/* bubbles drifting up */
+#splash .sp-bub{position:absolute;bottom:-40px;border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.95),rgba(255,255,255,.25) 35%,rgba(140,215,245,.12) 70%,rgba(255,255,255,.4) 100%);
+  border:1px solid rgba(255,255,255,.6);animation:spbub linear infinite;opacity:.8}
+html[data-theme=dark] #splash .sp-bub{opacity:.35}
+@keyframes spspin{to{transform:rotate(360deg)}}
+@keyframes spdot{0%,20%{opacity:0}40%,80%{opacity:1}100%{opacity:0}}
+@keyframes spbub{0%{transform:translate(0,0)}50%{transform:translate(14px,-55vh)}100%{transform:translate(-6px,-115vh)}}
+@media (prefers-reduced-motion:reduce){#splash .sp-ring,#splash .sp-bub{animation:none}#splash .sp-bub{display:none}#splash .sp-msg b i{animation:none;opacity:1}}
+</style>
 <link rel="stylesheet" href="app.css?v=16"/>
 </head>
 <body class="view-forecast">
+<div id="splash" role="status" aria-live="polite" aria-label="Getting comfy">
+  <span class="sp-bub" style="left:12%;width:18px;height:18px;animation-duration:9s"></span>
+  <span class="sp-bub" style="left:28%;width:10px;height:10px;animation-duration:7s;animation-delay:1.5s"></span>
+  <span class="sp-bub" style="left:66%;width:24px;height:24px;animation-duration:11s;animation-delay:.6s"></span>
+  <span class="sp-bub" style="left:82%;width:12px;height:12px;animation-duration:8s;animation-delay:2.4s"></span>
+  <span class="sp-bub" style="left:48%;width:8px;height:8px;animation-duration:6.5s;animation-delay:3.2s"></span>
+  <div class="sp-orb"><div class="sp-ring"></div><img src="icons/icon-192.png" alt=""/><div class="sp-shine"></div></div>
+  <div class="sp-name">Comfort Score</div>
+  <div class="sp-msg" id="sp-msg">Getting comfy<b><i>.</i><i>.</i><i>.</i></b></div>
+</div>
+<script>
+// Hide the loading screen once the score is on screen, or after 8 seconds whatever happens
+(function(){var t0=Date.now();
+  window.appReady=function(){var el=document.getElementById("splash");if(!el||el.classList.contains("gone"))return;
+    setTimeout(function(){el.classList.add("gone");setTimeout(function(){el.remove();},400);},Math.max(0,250-(Date.now()-t0)));};
+  setTimeout(function(){var m=document.getElementById("sp-msg");if(m)m.innerHTML="Still getting comfy, slow connection<b><i>.</i><i>.</i><i>.</i></b>";},4000);
+  setTimeout(function(){window.appReady();},8000);
+})();
+</script>
 <div class="app">
   <div class="onboard-card" id="onboard-card" style="display:none">
     <div class="onboard-title">Welcome to Comfort Score</div>
@@ -215,7 +280,7 @@
 </div>
 
 <script src="climatology-core.js" async onerror="window.CLIM_FAIL=true;if(window.climReady)climReady();"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" async onload="if(window._leafletReady)_leafletReady()"></script>
 <div class="pop-ov" id="pop-ov" onclick="closePop()">
   <div class="pop" onclick="event.stopPropagation()">
     <div class="pop-ttl" id="pop-ttl"></div>
@@ -556,8 +621,8 @@
 <script src="js/hazards.js?v=3" defer></script>
 <script src="js/app.js?v=9" defer></script>
 <script src="js/forecast.js?v=4" defer></script>
-<script src="js/climate.js?v=7" defer></script>
-<script src="js/indoors.js?v=10" defer></script>
-<script src="js/init.js?v=5" defer></script>
+<script src="js/climate.js?v=8" defer></script>
+<script src="js/indoors.js?v=11" defer></script>
+<script src="js/init.js?v=6" defer></script>
 </body>
 </html>

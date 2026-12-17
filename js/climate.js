@@ -1188,7 +1188,8 @@ function livMapCentre(){
 }
 function initLivMap(){
   if(_livMap)return;
-  if(typeof L==="undefined")return;
+  // The map library loads in the background; if it isn't here yet, draw the map when it arrives
+  if(typeof L==="undefined"){window._leafletReady=function(){window._leafletReady=null;if(document.getElementById("liv-map"))try{initLivMap();if(_livMap){_livMap.invalidateSize();livMapCentre();if(typeof livListRender==="function")livListRender();}}catch(e){}};return;}
   // Scroll-wheel zoom is off in the card (so the page scrolls past the map on a laptop)
   // and switched on only in the expanded view — see livMapToggleExpand()
   _livMap=L.map("liv-map",{zoomControl:true,scrollWheelZoom:false});

@@ -334,13 +334,18 @@ function indPlan(room,fc,aq){
       if(cost(W)<cost(C)-0.05||(keepOpen&&!why)){if(why)note=why;else act="window";}
     }
     var Rn=act==="window"?W:C;
-    if(night&&night.mode==="window"){hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:true});R=Rn;continue;}
+    if(night&&night.mode==="window"){hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:true,
+      fan:!!(band&&indHas(room,"fan")&&Rn>band.hi+0.2&&out<Rn)});R=Rn;continue;}
     // What's left for the equipment, in hours someone needs the room
     // Once on, it stays on while the room would drift past your limit with it off. A room that's
     // already cool doesn't mean it's time to switch off; the unit's own thermostat idles it.
     if(band&&prevAct==="cool"&&act!=="window"&&indCanCool(room)&&wouldRebound(s,R,1)){act="cool";Rn=Math.min(Rn,indCoolHold(room,m,band,out));}
     else if(band&&prevAct==="heat"&&act!=="window"&&indHeaters(room).length&&wouldRebound(s,R,-1)){act="heat";Rn=Math.max(Rn,indHeatHold(room,band));}
+    // Windows open and cooling the room: keep them open (with the fan, if there is one) unless the
+    // room is well over your limit and there's an aircon to close up and run instead
+    else if(band&&act==="window"&&(Rn<=band.hi+2||!indCanCool(room))){}
     else if(band&&Rn>Math.max(band.hi,indCanCool(room)?indCoolHold(room,m,band,out):band.hi)+0.3){
+      if(act==="window")Rn=C;
       var dp=(H.dew_point_2m||[])[i];
       var muggy=dp!=null&&dp>=18,canFan=indHas(room,"fan")&&!muggy&&Rn<=band.hi+2;
       if(canFan&&(room.fanFirst!==false||!indCanCool(room))){act="fan";}
@@ -352,7 +357,8 @@ function indPlan(room,fc,aq){
       act=indHeaters(room).length?"heat":"cold";
       if(act==="heat")Rn=Math.max(Rn,indHeatHold(room,band));
     }
-    hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:asleep});
+    var fanToo=act==="window"&&band&&indHas(room,"fan")&&Rn>band.hi+0.2&&out<Rn;
+    hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:asleep,fan:fanToo});
     R=Rn;
   }
   return{m:m,hours:hours,from:from,last:last,curSt:curSt};
@@ -400,6 +406,11 @@ function indAdvice(room,plan,fc){
   wp.forEach(function(p){var l=wj[wj.length-1];
     var gapOk=l&&p.s-l.e-1<=3&&H.slice(l.e+1,p.s).every(function(h){return!h.note&&h.band?h.out<=h.band.hi+1:!h.note;});
     if(l&&(p.s-l.e-1<=1&&H[p.s].asleep||gapOk))l.e=p.e;else wj.push({s:p.s,e:p.e});});
+  var fanBit=function(p){
+    var f=H.slice(p.s,p.e+1).filter(function(h){return h.fan;});if(!f.length)return"";
+    var last=f[f.length-1],ov=f.some(function(h){return h.asleep;});
+    return" Run the fan too"+(ov?" when you go to bed, and leave it on":"")+" until about "+indHr(fc,last.i+1)+": moving the cooler air through the room cools it faster than the windows alone.";
+  };
   wj.forEach(function(p){cur=p.s;
     var a=H[p.s],b=H[p.e],lo=Math.min.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.out;}));
     var cool=a.out<a.R,overnight=H.slice(p.s,p.e+1).some(function(h){return h.asleep;});
@@ -408,10 +419,10 @@ function indAdvice(room,plan,fc){
       var acBefore=p.s>0&&H[p.s-1].act==="cool",sl=H.slice(p.s,p.e+1),pkN=Math.max.apply(null,sl.map(function(h){return h.Rn;})),limN=(sl.filter(function(h){return h.band;})[0]||{band:{hi:99}}).band.hi;
       line("🪟",(acBefore?"Turn the aircon off and open the windows "+(a.asleep?"at bedtime, "+indHr(fc,a.i):"at "+indHr(fc,a.i)):p.s===0?"Open the windows now":"Open the windows "+(a.asleep?"at bedtime, "+indHr(fc,a.i):"from "+indHr(fc,a.i)))+", and leave them open overnight",
         (pkN>limN+0.2?"The room may warm to about "+indDeg(pkN)+" for an hour or so, then cools as outside drops to "+indDeg(lo)+".":"Outside drops to "+indDeg(lo)+", which keeps the room in your sleeping range.")
-        +(acBefore?" That saves running the aircon overnight.":"")+" Close up "+wake+".","#2a8fb4");
+        +(acBefore?" That saves running the aircon overnight.":"")+fanBit(p)+" Close up "+wake+".","#2a8fb4");
     }else
     line("🪟",(p.s===0?"Open the windows now":"Open the windows from "+indHr(fc,a.i))+" until "+indHr(fc,b.i+1),
-      cool?"Outside drops to "+indDeg(lo)+", cooler than the room. Close up by "+indHr(fc,b.i+1)+" to keep the cool in."
+      cool?"Outside drops to "+indDeg(lo)+", cooler than the room."+fanBit(p)+" Close up by "+indHr(fc,b.i+1)+" to keep the cool in."
           :"Outside is warmer than the room then — let it in, and close up again by "+indHr(fc,b.i+1)+".","#2a8fb4");
   });
   // Shut when it's hotter outside, if the windows aren't the advice right now
@@ -591,7 +602,7 @@ function indChartBind(){
     if(k>=0){
       var h=C.H[k],A=IND_ACT[h.act];cy=C.y(h.Rn);
       txt="<b>"+(k===0?"Now":indHr(C.fc,h.i))+"</b> · room <b>"+indDeg(h.Rn)+"</b>"+(Math.abs(h.Rn-h.Rc)>=0.5?" ("+indDeg(h.Rc)+" if you do nothing)":"")
-        +" · outside "+indDeg(h.out)+(A?" · "+A.e+" "+A.n.toLowerCase():h.act==="closed"?" · shut":"")+(h.asleep?" · 🌙":"");
+        +" · outside "+indDeg(h.out)+(A?" · "+A.e+" "+A.n.toLowerCase():h.act==="closed"?" · shut":"")+(h.fan?" + 🌀 fan":"")+(h.asleep?" · 🌙":"");
     }else{
       var ph=null;C.P.forEach(function(q){if(q.k===k)ph=q;});
       var near=null;C.rd.forEach(function(q){if(Math.abs(q.h-k)<=0.75&&(!near||Math.abs(q.h-k)<Math.abs(near.h-k)))near=q;});
