@@ -289,7 +289,7 @@ function skyRender(){
     if(n0)cards.push({t:n0.dusk,h:skyStarCard(n0,true)});
     cards.sort(function(a,b){return a.t-b.t;});
     h+=cards.map(function(c){return c.h;}).join("");
-    h+="<div id='sky-aurora'>"+skyAuroraCard(null,skyAuroraHowOften(pl.lat,pl.lon)).replace("Tonight's forecast isn't available","checking tonight…")+"</div>";
+    h+="<div id='sky-aurora'>"+skyAuroraCard(null,skyAuroraHowOften(pl.lat,pl.lon))+"</div>";
     // The next few days
     h+="<div class='ind-sec'>Next few days</div><div class='sky-days'>";
     var days={};ev.forEach(function(e){(days[e.day]=days[e.day]||{})[e.rise?"r":"s"]=e;});
@@ -305,7 +305,7 @@ function skyRender(){
     body.innerHTML=h;
     if(n0&&B.v>=4&&n0.score<7)skyDarkSitesShow(S,n0,B.v);
     skyAuroraTonight(S).then(function(au){var el=document.getElementById("sky-aurora");if(el)el.innerHTML=skyAuroraCard(au,au.how);},
-      function(){var el=document.getElementById("sky-aurora");if(el)el.innerHTML=skyAuroraCard(null,skyAuroraHowOften(pl.lat,pl.lon));});
+      function(){var el=document.getElementById("sky-aurora");if(el)el.innerHTML=skyAuroraCard({err:true},skyAuroraHowOften(pl.lat,pl.lon));});
   }).catch(function(e){body.innerHTML="<div class='sky-msg'>Couldn’t get the sky forecast ("+skyEsc(e.message||"no connection")+"). Try again in a minute.</div>";});
 }
 function skyGlowCard(e){
@@ -437,8 +437,13 @@ var _skyKp=null;
 function skyKpForecast(){
   if(_skyKp&&Date.now()-_skyKp.at<60*60000)return _skyKp.p;
   var p=fetchJSONTimeout("https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json",9000).then(function(rows){
-    // [["time_tag","kp","observed","noaa_scale"], ["2026-12-21 00:00:00","2.33","observed",null], …]
-    return rows.slice(1).map(function(r){return{t:Date.parse(String(r[0]).replace(" ","T")+"Z"),kp:+r[1]};}).filter(function(r){return!isNaN(r.t)&&!isNaN(r.kp);});
+    // Now [{"time_tag":"2026-12-13T00:00:00","kp":0.67,"observed":"observed","noaa_scale":null}, …];
+    // older copies were a table with a header row. Times are UTC. Either is read.
+    return(rows||[]).map(function(r){
+      var tag=Array.isArray(r)?r[0]:r&&r.time_tag,k=Array.isArray(r)?r[1]:r&&r.kp;
+      tag=String(tag||"").replace(" ","T");if(!/Z|[+-]\d\d:?\d\d$/.test(tag))tag+="Z";
+      return{t:Date.parse(tag),kp:parseFloat(k)};
+    }).filter(function(r){return!isNaN(r.t)&&!isNaN(r.kp);});
   });
   _skyKp={at:Date.now(),p:p};p.catch(function(){_skyKp=null;});
   return p;
@@ -473,7 +478,9 @@ function skyAuroraCard(au,how){
     if(au.level>=2)lines.push("Look low on the "+how.dir+" horizon away from lights. A phone camera on night mode shows it before your eyes do.");
     if(au.cloudy)lines.push("Cloud will likely hide it.");
     badge="<span class='sky-badge' style='--c:"+(au.level>=3?"#2aa876":au.level===2?"#3a9a8a":"#7a8794")+"'>"+(au.level>=3?"Likely":au.level===2?"Possible":au.level===1?"Unlikely":"Quiet")+"</span>";
-  }else{head="Tonight's forecast isn't available";}
+  }else if(au&&au.err){head="couldn’t reach NOAA’s forecast";}
+  else if(au&&au.txt){head=au.txt.charAt(0).toLowerCase()+au.txt.slice(1);}
+  else{head="checking tonight…";}
   return"<div class='sky-card'><div class='sky-head'><span class='sky-ic'>🌌</span><div><b>Aurora: "+head+"</b><small>"+how.name.charAt(0).toUpperCase()+how.name.slice(1)+" · geomagnetic latitude "+Math.abs(Math.round(how.mlat))+"°"+(how.mlat<0?"S":"N")+"</small></div>"+badge+"</div>"
     +"<ul class='sky-why'>"+lines.map(function(w){return"<li>"+skyEsc(w)+"</li>";}).join("")+"</ul></div>";
 }
