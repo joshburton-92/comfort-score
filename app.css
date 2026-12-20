@@ -686,3 +686,42 @@ body.manual-mode #clim-card{display:none!important}
 .ind-rd{stroke:#fff;stroke-width:1.3}
 .ind-key .k-rd{width:8px;height:8px;border-radius:50%;background:#6a7f95;border:1.5px solid #fff;box-sizing:border-box}
 @media (prefers-color-scheme:dark){.ind-rd{stroke:#0e1a24}.ind-past{fill:rgba(255,255,255,0.04)}}
+/* Sky */
+.cond-card .action-btns #world-btn{grid-column:1 / -1}
+.sky-msg{padding:18px 4px;color:var(--text-sec);font-weight:700;text-align:center}
+.sky-sub{font-size:12.5px;color:var(--text-sec);margin:0 0 8px;line-height:1.5}
+.sky-sub b{color:var(--text-head)}
+.sky-chg{padding:1px 8px;margin-left:4px;font-size:11.5px}
+.sky-card{box-sizing:border-box;background:var(--card-inner);border:1px solid var(--card-border);border-radius:14px;padding:10px 12px;margin:0 0 10px}
+.sky-head{display:flex;align-items:center;gap:10px}
+.sky-head>div{flex:1 1 auto;min-width:0}
+.sky-head>div>b{display:block;color:var(--text-head);font-size:15px}
+.sky-head>div>small{display:block;color:var(--text-muted);font-size:11.5px;font-weight:700;margin-top:1px}
+.sky-ic{font-size:26px;line-height:1}
+.sky-badge{flex:0 0 auto;white-space:nowrap;display:inline-flex;align-items:baseline;gap:2px;padding:5px 10px;border-radius:12px;font-weight:800;font-size:12px;color:#fff;
+  background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),var(--c);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 2px 6px rgba(0,0,0,.12)}
+.sky-badge b{display:inline;color:#fff;font-size:17px}.sky-badge small{font-size:10px;opacity:.85;margin-right:4px}
+.sky-why{margin:8px 0 4px;padding-left:18px;font-size:13px;color:var(--text-sec);line-height:1.45}
+.sky-cols{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
+.sky-lbl{font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted);margin-bottom:3px}
+.sky-bar{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:var(--text-muted);margin:2px 0}
+.sky-bar span{flex:0 0 30px}.sky-bar em{flex:0 0 30px;text-align:right;font-style:normal}
+.sky-bar i{flex:1 1 auto;height:6px;border-radius:3px;background:var(--divider);overflow:hidden}
+.sky-bar u{display:block;height:100%;background:linear-gradient(90deg,#9fc4dc,#6f93ad);border-radius:3px}
+.sky-days{display:flex;flex-direction:column;gap:6px}
+.sky-day{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr;align-items:center;gap:6px;font-size:13px}
+.sky-day>b{color:var(--text-head)}
+.sky-chip{text-align:center;padding:4px 0;border-radius:9px;font-weight:800;font-size:12.5px;color:#fff;background:linear-gradient(180deg,rgba(255,255,255,.25),rgba(255,255,255,0) 60%),var(--c)}
+.sky-chip.none{background:var(--divider);color:var(--text-muted)}
+.sky-key{font-size:11.5px;color:var(--text-muted);margin:8px 0 2px;line-height:1.45}
+.sky-sites-h{font-size:12px;font-weight:800;color:var(--text-head);margin:10px 0 6px}
+.sky-site{box-sizing:border-box;width:100%;display:flex;align-items:center;gap:8px;text-decoration:none;padding:7px 9px;border-radius:11px;border:1px solid var(--card-border);margin-bottom:6px;background:rgba(255,255,255,.25)}
+.sky-site .sky-st{flex:1 1 auto;min-width:0}.sky-site .sky-st>b{display:block;color:var(--text-head);font-size:13.5px}
+.sky-site .sky-st>small{display:block;color:var(--text-muted);font-size:11.5px;font-weight:700}
+.sky-dark-ed{display:flex;flex-direction:column;gap:5px;margin:0 0 10px}
+.sky-dk{display:flex;gap:10px;align-items:center;text-align:left;font:inherit;font-size:12.5px;color:var(--text-sec);background:var(--card-inner);border:1px solid var(--card-border);border-radius:10px;padding:6px 10px;cursor:pointer}
+.sky-dk b{flex:0 0 34px;color:var(--text-head);font-size:14px}
+.sky-dk.on{border-color:var(--range-fill);box-shadow:0 0 0 1px var(--range-fill) inset}
+.ann.sky-pill{cursor:pointer}
+.ann.sky-pill.vivid{background:linear-gradient(180deg,rgba(255,255,255,.35),rgba(255,255,255,0) 60%),linear-gradient(90deg,#f08a3c,#e0508a);color:#fff;border-color:rgba(255,255,255,.5)}
+@media (prefers-color-scheme:dark){.sky-site{background:rgba(255,255,255,.04)}}

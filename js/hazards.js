@@ -1189,6 +1189,8 @@ function renderScore(areaId,gaugeId,r,temp,effDP,wind,wxCode,rain){
   var annHtml="",alertHtml="",gustExtra="";
   if(areaId==="live-score-area"&&window._LW)gustExtra=withGust(condAnns,window._LW.gust,tcActive()||!!(window._FC&&windStripPill(window._FC)));
   for(var i=0;i<condAnns.length;i++)annHtml+=annSpan(condAnns[i]);
+  // Cloud cover and a vivid sunset/sunrise nudge (filled in by sky.js once its forecast arrives)
+  if(areaId==="live-score-area")annHtml+="<span id='sky-pills' style='display:contents'>"+(window._skyPills||"")+"</span>";
   annHtml+=gustExtra;
   // Hazards go in the alert strip above the ring; everything else stays a pill
   alertHtml+=wetBulbPill(temp,effDP);

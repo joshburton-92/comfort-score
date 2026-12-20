@@ -9,7 +9,7 @@
 // Forecast caches and sync's own bookkeeping are never sent.
 // Only real settings are synced. Caches, per-device choices and anything left over from older
 // versions of the app stay on the device, so a big leftover can't block syncing.
-var SYNC_ALLOW=/^(default_loc|wu_api_key|sliders_locked|sleep_(on|from|to|tlo|thi)|pref_(tlo|thi|rain)|liv_prefs(_v3)?|liv_sort|comfort_(unit|theme|stars|settings|onboarded|liv_feature_v1|set_hint)|indoor_rooms|indoor_deleted)$/;
+var SYNC_ALLOW=/^(default_loc|wu_api_key|sliders_locked|sleep_(on|from|to|tlo|thi)|pref_(tlo|thi|rain)|liv_prefs(_v3)?|liv_sort|comfort_(unit|theme|stars|settings|onboarded|liv_feature_v1|set_hint)|indoor_rooms|indoor_deleted|sky_bortle)$/;
 var SYNC_SKIP={test:function(k){return !SYNC_ALLOW.test(k);}};
 var SYNC_MAXV=200000;
 var SYNC_URL="/api/sync",_syncApplying=false,_syncTimer=null,_syncBusy=false,_syncErr=null;

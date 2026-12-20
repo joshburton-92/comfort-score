@@ -63,7 +63,7 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
 @keyframes spbub{0%{transform:translate(0,0)}50%{transform:translate(14px,-55vh)}100%{transform:translate(-6px,-115vh)}}
 @media (prefers-reduced-motion:reduce){#splash .sp-ring,#splash .sp-bub{animation:none}#splash .sp-bub{display:none}#splash .sp-msg b i{animation:none;opacity:1}}
 </style>
-<link rel="stylesheet" href="app.css?v=16"/>
+<link rel="stylesheet" href="app.css?v=17"/>
 </head>
 <body class="view-forecast">
 <div id="splash" role="status" aria-live="polite" aria-label="Getting comfy">
@@ -154,6 +154,7 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
           <button class="action-btn" id="washing-btn" onclick="checkWashing()"><span class="action-btn-icon">&#129531;</span>Washing</button>
           <button class="action-btn" id="clothing-btn" onclick="checkWhatToWear()"><span class="action-btn-icon">&#128085;</span>What to wear</button>
           <button class="action-btn" id="indoors-btn" onclick="openIndoors()"><span class="action-btn-icon">&#127968;</span>Indoors</button>
+          <button class="action-btn" id="sky-btn" onclick="openSky()"><span class="action-btn-icon">&#127748;</span>Sky</button>
           <button class="action-btn" id="world-btn" onclick="openWorldCheck()"><span class="action-btn-icon">&#127758;</span>World</button>
         </div>
       </div>
@@ -617,12 +618,13 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
 </div>
 
 <script src="js/core.js?v=7" defer></script>
-<script src="js/sync.js?v=3" defer></script>
-<script src="js/hazards.js?v=3" defer></script>
+<script src="js/sync.js?v=4" defer></script>
+<script src="js/hazards.js?v=4" defer></script>
 <script src="js/app.js?v=9" defer></script>
 <script src="js/forecast.js?v=4" defer></script>
 <script src="js/climate.js?v=8" defer></script>
 <script src="js/indoors.js?v=11" defer></script>
-<script src="js/init.js?v=6" defer></script>
+<script src="js/sky.js?v=1" defer></script>
+<script src="js/init.js?v=7" defer></script>
 </body>
 </html>
