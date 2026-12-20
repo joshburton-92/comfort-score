@@ -725,3 +725,7 @@ body.manual-mode #clim-card{display:none!important}
 .ann.sky-pill{cursor:pointer}
 .ann.sky-pill.vivid{background:linear-gradient(180deg,rgba(255,255,255,.35),rgba(255,255,255,0) 60%),linear-gradient(90deg,#f08a3c,#e0508a);color:#fff;border-color:rgba(255,255,255,.5)}
 @media (prefers-color-scheme:dark){.sky-site{background:rgba(255,255,255,.04)}}
+.sky-sub small{font-size:11px;color:var(--text-muted)}
+.sky-dk span{display:flex;flex-direction:column}.sky-dk span small{font-size:10.5px;color:var(--text-muted)}
+.ann.sky-pill.aurora{background:linear-gradient(180deg,rgba(255,255,255,.3),rgba(255,255,255,0) 60%),linear-gradient(90deg,#1f9a7a,#5a5ac8);color:#fff;border-color:rgba(255,255,255,.5)}
+.ann.sky-tap{cursor:pointer}

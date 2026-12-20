@@ -71,6 +71,8 @@ function skyBortleEst(lat,lon){
   if(!near)return null;                                    // outside Australia (or the far outback): unknown
   return Math.max(1,Math.min(9,-1.428+2.119*Math.log10(Math.max(s,1e-6))));
 }
+// Shown as darkness out of 9 (10 minus the Bortle class), so higher means darker like every other score
+function skyDarkOf(B){return Math.max(1,Math.min(9,10-Math.round(B)));}
 var SKY_BORTLE_TXT=["","Truly dark: the Milky Way casts shadows","Dark rural: Milky Way detailed to the horizon",
   "Rural: some glow on the horizon","Rural edge: glow towards towns, Milky Way still clear",
   "Suburban edge: Milky Way faint overhead","Suburban: Milky Way only on good nights","Bright suburbs: Milky Way hard to see",
@@ -105,7 +107,7 @@ function skyData(lat,lon){
   var azS=skySun(ss,lat,lon).az,azR=skySun(sr,lat,lon).az;
   var pts=[[lat,lon],skyDest(lat,lon,azS,80),skyDest(lat,lon,azS,150),skyDest(lat,lon,azR,80),skyDest(lat,lon,azR,150)];
   var aq=fetchJSONTimeout("https://air-quality-api.open-meteo.com/v1/air-quality?latitude="+lat+"&longitude="+lon+"&hourly=aerosol_optical_depth&timezone=auto&forecast_days=4&past_days=1",9000).catch(function(){return null;});
-  var p=Promise.all([skyFetchMulti(pts),aq]).then(function(r){
+  var p=Promise.all([skyFetchMulti(pts),aq,skyAtlasLoad().catch(function(){return null;})]).then(function(r){
     var d=r[0];if(!d[0]||!d[0].hourly)throw new Error("No sky forecast");
     return{lat:lat,lon:lon,home:d[0],sset:[d[1],d[2]],srise:[d[3],d[4]],azS:azS,azR:azR,aq:r[1]};
   });
@@ -178,8 +180,8 @@ function skyEvents(S){
 // ── Stars ────────────────────────────────────────────────────────────────────
 function skyBortle(lat,lon){
   var o=null;try{o=JSON.parse(localStorage.getItem("sky_bortle")||"{}")[lat.toFixed(2)+","+lon.toFixed(2)];}catch(e){}
-  var est=skyBortleEst(lat,lon);
-  return{v:o!=null?o:(est!=null?est:4),est:est,set:o!=null};
+  var at=typeof skyAtlasBortle==="function"?skyAtlasBortle(lat,lon):null,est=at!=null?at:skyBortleEst(lat,lon);
+  return{v:o!=null?o:(est!=null?est:4),est:est,set:o!=null,src:at!=null?"atlas":"towns"};
 }
 // One moment's stargazing, 0–10
 function skyStarAt(fc,ms,lat,lon,B,aq){
@@ -228,7 +230,7 @@ function skyNights(S,B){
 function skyDarkSites(S,night,homeB){
   var c=SKY_TOWNS.map(function(t){return{name:t[0],lat:t[1],lon:t[2],pop:t[3],km:skyKm(S.lat,S.lon,t[1],t[2])};})
     .filter(function(t){return t.km>=12&&t.km<=100&&t.pop<=3000&&!/Adelaide/.test(t.name);})
-    .map(function(t){t.B=skyBortleEst(t.lat,t.lon);return t;})
+    .map(function(t){var a=skyAtlasBortle(t.lat,t.lon);t.B=a!=null?a:skyBortleEst(t.lat,t.lon);return t;})
     .filter(function(t){return t.B!=null&&t.B<=homeB-1;})
     .sort(function(a,b){return(a.B+a.km/60)-(b.B+b.km/60);}).slice(0,14);
   if(!c.length)return Promise.resolve([]);
@@ -278,14 +280,16 @@ function skyRender(){
   skyData(pl.lat,pl.lon).then(function(S){
     var B=skyBortle(pl.lat,pl.lon),ev=skyEvents(S),nights=skyNights(S,B.v),h="";
     var bi=Math.round(B.v);
-    h+="<div class='sky-sub'>"+skyEsc(pl.label)+" · sky darkness <b>"+bi+"</b>/9, "+SKY_BORTLE_TXT[bi].split(":")[0].toLowerCase()
-      +(B.set?"":" (estimated)")+" <button class='share-btn sky-chg' onclick='skyDarkEdit()'>Change</button></div><div id='sky-dark-edit'></div>";
+    h+="<div class='sky-sub'>"+skyEsc(pl.label)+" · sky darkness <b>"+skyDarkOf(B.v)+"</b>/9, "+SKY_BORTLE_TXT[bi].split(":")[0].toLowerCase()
+      +" <small>(about Bortle "+(B.set?bi:(Math.round(B.v*10)/10))+(B.set?", your setting":B.src==="atlas"?"; sky brightness "+skyAtlasSqmTxt(pl.lat,pl.lon):", estimated from nearby towns")+")</small>"
+      +" <button class='share-btn sky-chg' onclick='skyDarkEdit()'>Change</button></div><div id='sky-dark-edit'></div>";
     // What's coming up: the next sunset or sunrise, tonight's stars, and the one after
     var cards=[],n0=nights[0];
     ev.slice(0,2).forEach(function(e){cards.push({t:e.ms,h:skyGlowCard(e)});});
     if(n0)cards.push({t:n0.dusk,h:skyStarCard(n0,true)});
     cards.sort(function(a,b){return a.t-b.t;});
     h+=cards.map(function(c){return c.h;}).join("");
+    h+="<div id='sky-aurora'>"+skyAuroraCard(null,skyAuroraHowOften(pl.lat,pl.lon)).replace("Tonight's forecast isn't available","checking tonight…")+"</div>";
     // The next few days
     h+="<div class='ind-sec'>Next few days</div><div class='sky-days'>";
     var days={};ev.forEach(function(e){(days[e.day]=days[e.day]||{})[e.rise?"r":"s"]=e;});
@@ -296,9 +300,12 @@ function skyRender(){
       h+="<div class='sky-day'><b>"+new Date(ms).toLocaleDateString("en-AU",{weekday:"short",day:"numeric",month:"short",timeZone:"UTC"})+"</b>"
         +chip(d.r,"🌄")+chip(d.s,"🌅")+chip(d.n,"✨")+"</div>";
     });
-    h+="</div><div class='sky-key'>🌄 sunrise · 🌅 sunset · ✨ stars, each out of 10. Sunset and sunrise colour is hard to forecast: treat these as likely, not certain.</div>";
+    h+="</div><div class='sky-key'>🌄 sunrise · 🌅 sunset · ✨ stars, each out of 10. Sunset and sunrise colour is hard to forecast: treat these as likely, not certain. Aurora frequencies are rough averages over the 11-year solar cycle, from NOAA’s storm scale."
+      +(B.src==="atlas"?" Sky darkness comes from David Lorenz’s Light Pollution Atlas 2025 (2024 VIIRS satellite data), converted to an approximate Bortle class.":"")+"</div>";
     body.innerHTML=h;
     if(n0&&B.v>=4&&n0.score<7)skyDarkSitesShow(S,n0,B.v);
+    skyAuroraTonight(S).then(function(au){var el=document.getElementById("sky-aurora");if(el)el.innerHTML=skyAuroraCard(au,au.how);},
+      function(){var el=document.getElementById("sky-aurora");if(el)el.innerHTML=skyAuroraCard(null,skyAuroraHowOften(pl.lat,pl.lon));});
   }).catch(function(e){body.innerHTML="<div class='sky-msg'>Couldn’t get the sky forecast ("+skyEsc(e.message||"no connection")+"). Try again in a minute.</div>";});
 }
 function skyGlowCard(e){
@@ -317,7 +324,7 @@ function skyStarCard(n,first){
   else if(n.moonset&&n.moonset<n.to)lines.push("Moon "+lit+"% lit, sets "+skyT(n.moonset));
   else if(n.moonrise&&n.moonrise>n.from)lines.push("Moon "+lit+"% lit, rises "+skyT(n.moonrise));
   else lines.push("Moon "+lit+"% lit and up: it washes out fainter stars");
-  var bi=Math.round(n.B);lines.push("Sky darkness "+bi+"/9: "+SKY_BORTLE_TXT[bi].split(": ")[1]);
+  var bi=Math.round(n.B);lines.push("Sky darkness "+skyDarkOf(n.B)+"/9: "+SKY_BORTLE_TXT[bi].split(": ")[1]);
   if(n.core.alt>10&&n.coreSet)lines.push("Milky Way core up until about "+skyT(n.coreSet));
   else if(n.coreRise)lines.push("Milky Way core rises about "+skyT(n.coreRise));
   if(n.humid)lines.push("Humid: expect dew on lenses and windscreens");
@@ -336,7 +343,7 @@ function skyDarkSitesShow(S,night,homeB){
     if(!list.length){el.innerHTML="";return;}
     el.innerHTML="<div class='sky-sites-h'>Better stars nearby "+skyDayName(night.dusk,true)+"</div>"+list.map(function(t){
       return"<a class='sky-site' href='https://www.google.com/maps/search/?api=1&query="+t.lat+","+t.lon+"' target='_blank' rel='noopener'>"
-        +"<span class='sky-st'><b>Near "+skyEsc(t.name)+"</b><small>"+Math.round(t.km)+" km "+skyBearing(S.lat,S.lon,t.lat,t.lon)+" · darkness "+Math.round(t.B)+"/9 · best "+skyT(t.n.from)+"–"+skyT(t.n.to)+"</small></span>"
+        +"<span class='sky-st'><b>Near "+skyEsc(t.name)+"</b><small>"+Math.round(t.km)+" km "+skyBearing(S.lat,S.lon,t.lat,t.lon)+" · darkness "+skyDarkOf(t.B)+"/9 · best "+skyT(t.n.from)+"–"+skyT(t.n.to)+"</small></span>"
         +skyBadge(t.score)+"</a>";}).join("")
       +"<div class='sky-key'>Straight-line distances. Find somewhere safe to pull over, away from the town’s own lights.</div>";
   }).catch(function(){el.innerHTML="";});
@@ -346,9 +353,9 @@ function skyDarkEdit(){
   var el=document.getElementById("sky-dark-edit"),pl=skyPlace();if(!el||!pl)return;
   if(el.innerHTML){el.innerHTML="";return;}
   var B=skyBortle(pl.lat,pl.lon),est=B.est!=null?Math.round(B.est):null;
-  el.innerHTML="<div class='sky-dark-ed'>"+[1,2,3,4,5,6,7,8,9].map(function(v){
-    return"<button class='sky-dk"+(B.set&&Math.round(B.v)===v?" on":"")+"' onclick='skyDarkSet("+v+")'><b>"+v+"</b>"+skyEsc(SKY_BORTLE_TXT[v])+"</button>";}).join("")
-    +(est!=null?"<button class='sky-dk"+(!B.set?" on":"")+"' onclick='skyDarkSet(null)'><b>Auto</b>Use the estimate ("+est+") from nearby towns</button>":"")+"</div>";
+  el.innerHTML="<div class='sky-dark-ed'><div class='sky-key'>How dark is the sky here on a clear, moonless night? 9 is darkest.</div>"+[1,2,3,4,5,6,7,8,9].map(function(v){
+    return"<button class='sky-dk"+(B.set&&Math.round(B.v)===v?" on":"")+"' onclick='skyDarkSet("+v+")'><b>"+(10-v)+"</b><span>"+skyEsc(SKY_BORTLE_TXT[v])+"<small>about Bortle "+v+"</small></span></button>";}).join("")
+    +(est!=null?"<button class='sky-dk"+(!B.set?" on":"")+"' onclick='skyDarkSet(null)'><b>Auto</b><span>Use "+(B.src==="atlas"?"the light pollution atlas":"the estimate")+" ("+skyDarkOf(est)+"/9)</span></button>":"")+"</div>";
 }
 function skyDarkSet(v){
   var pl=skyPlace();if(!pl)return;
@@ -358,24 +365,165 @@ function skyDarkSet(v){
   skyRender();skyRefreshPills();
 }
 
-// ── Pills on the main screen ─────────────────────────────────────────────────
-// Cloud now, and a nudge when the next sunset or sunrise looks vivid. Both open the Sky pop-up.
+// ── Pills and tiles on the main screen ───────────────────────────────────────
+// The sky-condition pill gains the cloud amount; the sun tile gains its rating; a pill appears
+// when the next sunset or sunrise looks vivid, or the aurora may show. All open the Sky pop-up.
+function skyWxExtra(S){
+  var now=Date.now(),fc=S.home,tot=skyAt(fc,"cloud_cover",now);if(tot==null||tot<20)return"";
+  var hi=skyAt(fc,"cloud_cover_high",now)||0,mid=skyAt(fc,"cloud_cover_mid",now)||0,lo=skyAt(fc,"cloud_cover_low",now)||0;
+  return" · "+Math.round(tot)+"% "+(lo>=mid&&lo>=hi?"low":mid>=hi?"mid":"high");
+}
 function skyPillsHtml(S){
-  var h="",now=Date.now(),fc=S.home;
-  var tot=skyAt(fc,"cloud_cover",now),hi=skyAt(fc,"cloud_cover_high",now)||0,mid=skyAt(fc,"cloud_cover_mid",now)||0,lo=skyAt(fc,"cloud_cover_low",now)||0;
-  if(tot!=null){
-    var night=skySun(now,S.lat,S.lon).alt<-6,kind=lo>=mid&&lo>=hi?"low":mid>=hi?"mid":"high";
-    var txt=tot<10?(night?"🌙 Clear sky":"☀️ Clear sky"):Math.round(tot)+"% cloud"+(tot>=20?", "+kind:"");
-    h+="<span class='ann sky-pill' role='button' tabindex='0' onclick='openSky()'>"+(tot<10?"":"☁️ ")+txt+"</span>";
-  }
+  var h="",now=Date.now();
   var ev=skyEvents(S).filter(function(e){return e.ms>now-10*60000&&e.ms<now+20*3600000;})[0];
   if(ev&&ev.score>=7.5)h+="<span class='ann sky-pill vivid' role='button' tabindex='0' onclick='openSky()'>"+(ev.rise?"🌄 Vivid sunrise likely ":"🌅 Vivid sunset likely ")+skyT(ev.ms)+"</span>";
+  var au=window._skyAurora&&window._skyAurora.key===skyKey(S.lat,S.lon)?window._skyAurora.tonight:null;
+  if(au&&au.level>=2)h+="<span class='ann sky-pill aurora' role='button' tabindex='0' onclick='openSky()'>🌌 Aurora "+(au.level>=3?"likely":"possible")+" tonight</span>";
   return h;
 }
+function skySunSub(S){
+  var ev=skyEvents(S).filter(function(e){return e.ms>Date.now();})[0];if(!ev)return null;
+  return{k:(ev.rise?"Sunrise":"Sunset")+skyT(ev.ms),h:"<b style='color:"+skyCol(ev.score)+"'>"+(ev.rise?"🌄 ":"🌅 ")+ev.word+" "+(ev.score>=10?"10":ev.score.toFixed(1))+"</b>"};
+}
+function skyKey(lat,lon){return lat.toFixed(2)+","+lon.toFixed(2);}
 function skyRefreshPills(){
   var pl=skyPlace();if(!pl)return;
   skyData(pl.lat,pl.lon).then(function(S){
-    window._skyPills=skyPillsHtml(S);
-    var el=document.getElementById("sky-pills");if(el)el.innerHTML=window._skyPills;
+    var paint=function(){
+      window._skyPills=skyPillsHtml(S);window._skyWxExtra=skyWxExtra(S);window._skySunSub=skySunSub(S);
+      var el=document.getElementById("sky-pills");if(el)el.innerHTML=window._skyPills;
+      var wx=document.getElementById("sky-wx-extra");if(wx)wx.textContent=window._skyWxExtra;
+      var ss=document.getElementById("sky-sun-sub");if(ss&&window._skySunSub)ss.innerHTML=window._skySunSub.h;
+    };
+    paint();
+    skyAuroraTonight(S).then(paint,function(){});
   }).catch(function(){});
+}
+
+// ── Aurora ───────────────────────────────────────────────────────────────────
+// How far an aurora reaches depends on geomagnetic latitude (distance from the magnetic pole, not
+// the geographic one). NOAA's storm scale: Kp 6 storms reach about 55° geomagnetic, Kp 7 about
+// 50°, Kp 8 about 45°, Kp 9 about 40°; they happen about 360, 130, 60 and 4 days per 11-year
+// solar cycle (Kp 5: about 900). Beyond Kp 9 it's rare great storms, so those figures are rough.
+var SKY_GPOLE=[80.8*SKY_RAD,-72.6*SKY_RAD];   // geomagnetic north pole, 2025 (IGRF)
+function skyMagLat(lat,lon){
+  var p=lat*SKY_RAD,l=lon*SKY_RAD;
+  return Math.asin(Math.sin(p)*Math.sin(SKY_GPOLE[0])+Math.cos(p)*Math.cos(SKY_GPOLE[0])*Math.cos(l-SKY_GPOLE[1]))/SKY_RAD;
+}
+function skyKpNeeded(mlat){return(85-Math.abs(mlat))/5;}
+// Nights a year (on average over a solar cycle) with a storm of at least this Kp
+var SKY_KP_DAYS=[[4,2500],[5,900],[6,360],[7,130],[8,60],[9,4],[10,0.7],[11,0.17],[12,0.05],[13,0.015]];
+function skyAuroraPerYear(kp){
+  if(kp<=4)return 2500/11;
+  for(var i=1;i<SKY_KP_DAYS.length;i++){var a=SKY_KP_DAYS[i-1],b=SKY_KP_DAYS[i];
+    if(kp<=b[0]){var f=(kp-a[0])/(b[0]-a[0]);return Math.exp(Math.log(a[1])*(1-f)+Math.log(b[1])*f)/11;}}
+  return 0.003/11;
+}
+function skyAuroraHowOften(lat,lon){
+  var mlat=skyMagLat(lat,lon),kp=skyKpNeeded(mlat),py=skyAuroraPerYear(kp),south=mlat<0;
+  var txt;
+  if(py>=100)txt="Most clear, dark nights";
+  else if(py>=25)txt="Many nights a year (around "+Math.round(py/5)*5+")";
+  else if(py>=4)txt="Around "+Math.round(py)+" nights a year, more often near solar maximum";
+  else if(py>=0.9)txt="A night or two a year, mostly near solar maximum";
+  else if(py>=0.4)txt="About once every "+Math.max(2,Math.round(1/py))+" years";
+  else if(py>=0.04)txt="About once every "+(Math.round(1/py/5)*5||5)+" years, in a big storm";
+  else if(py>=0.004)txt="About once a century or two, in a great storm like 1859 or 1921";
+  else txt="Almost never: perhaps once in several centuries";
+  return{mlat:mlat,kp:kp,py:py,txt:txt,name:south?"aurora australis":"aurora borealis",dir:south?"southern":"northern"};
+}
+// Tonight: NOAA's 3-day Kp forecast against the Kp this place needs, with cloud and moonlight
+var _skyKp=null;
+function skyKpForecast(){
+  if(_skyKp&&Date.now()-_skyKp.at<60*60000)return _skyKp.p;
+  var p=fetchJSONTimeout("https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json",9000).then(function(rows){
+    // [["time_tag","kp","observed","noaa_scale"], ["2026-12-21 00:00:00","2.33","observed",null], …]
+    return rows.slice(1).map(function(r){return{t:Date.parse(String(r[0]).replace(" ","T")+"Z"),kp:+r[1]};}).filter(function(r){return!isNaN(r.t)&&!isNaN(r.kp);});
+  });
+  _skyKp={at:Date.now(),p:p};p.catch(function(){_skyKp=null;});
+  return p;
+}
+function skyAuroraTonight(S){
+  var how=skyAuroraHowOften(S.lat,S.lon),n=skyNights(S,skyBortle(S.lat,S.lon).v)[0];
+  return skyKpForecast().then(function(kp){
+    var res={how:how,kpMax:null,level:0,txt:""};
+    if(!n){res.txt="No dark sky tonight";return res;}
+    // Kp periods are 3 hours, so take any that overlap the dark hours
+    var w=kp.filter(function(r){return r.t+3*3600000>n.dusk&&r.t<n.dawn;});
+    if(!w.length){res.txt="No forecast for tonight yet";return res;}
+    var top=w.reduce(function(a,b){return b.kp>a.kp?b:a;});
+    res.kpMax=top.kp;res.from=Math.max(top.t,n.dusk);res.to=Math.min(top.t+3*3600000,n.dawn);
+    var gap=how.kp-top.kp;
+    res.level=gap<=0?3:gap<=1?2:gap<=2?1:0;
+    if(n.cloud>=70&&res.level>0){res.level=Math.min(res.level,1);res.cloudy=true;}
+    window._skyAurora={key:skyKey(S.lat,S.lon),tonight:res};
+    return res;
+  });
+}
+function skyAuroraCard(au,how){
+  var lines=[],head,badge="";
+  lines.push("How often here: "+how.txt.charAt(0).toLowerCase()+how.txt.slice(1)+". It needs a storm of about Kp "+(Math.round(how.kp*10)/10)+" to reach this far, low on the "+how.dir+" horizon.");
+  if(au&&au.kpMax!=null){
+    var when=skyT(au.from)+"–"+skyT(au.to);
+    if(au.level>=3)head="Likely tonight, "+when;
+    else if(au.level===2)head="Possible tonight, "+when;
+    else if(au.level===1)head="Unlikely tonight";
+    else head="Not expected tonight";
+    lines.unshift("NOAA forecasts Kp "+au.kpMax.toFixed(1)+" at most tonight"+(au.level>=2?" ("+when+")":"")+".");
+    if(au.level>=2)lines.push("Look low on the "+how.dir+" horizon away from lights. A phone camera on night mode shows it before your eyes do.");
+    if(au.cloudy)lines.push("Cloud will likely hide it.");
+    badge="<span class='sky-badge' style='--c:"+(au.level>=3?"#2aa876":au.level===2?"#3a9a8a":"#7a8794")+"'>"+(au.level>=3?"Likely":au.level===2?"Possible":au.level===1?"Unlikely":"Quiet")+"</span>";
+  }else{head="Tonight's forecast isn't available";}
+  return"<div class='sky-card'><div class='sky-head'><span class='sky-ic'>🌌</span><div><b>Aurora: "+head+"</b><small>"+how.name.charAt(0).toUpperCase()+how.name.slice(1)+" · geomagnetic latitude "+Math.abs(Math.round(how.mlat))+"°"+(how.mlat<0?"S":"N")+"</small></div>"+badge+"</div>"
+    +"<ul class='sky-why'>"+lines.map(function(w){return"<li>"+skyEsc(w)+"</li>";}).join("")+"</ul></div>";
+}
+
+// ── Light pollution atlas ────────────────────────────────────────────────────
+// David Lorenz's Light Pollution Atlas 2025 (the World Atlas of artificial night sky brightness,
+// recalculated from 2024 VIIRS satellite data), Australian section, at 1/120° (about 1 km).
+// lp-au.bin holds it run-length packed, row by row: "LPA1", north edge and west edge (×120),
+// rows, cols, then a byte offset per row, then runs of (zone byte, varint length).
+// Zones 0–14 are the atlas colours 0, 1a … 7b; each has a zenith sky brightness range in
+// magnitudes per square arcsecond, turned into an approximate Bortle class.
+var SKY_LP_SQM=[22.0,21.96,21.91,21.85,21.75,21.60,21.38,21.08,20.70,20.25,19.76,19.22,18.66,18.09,17.5];
+var SKY_LP_ZONE="0 1a 1b 2a 2b 3a 3b 4a 4b 5a 5b 6a 6b 7a 7b".split(" ");
+var SKY_SQM_BORTLE=[[21.99,99,1],[21.89,21.99,2],[21.69,21.89,3],[20.49,21.69,4],[19.50,20.49,5],[18.94,19.50,6],[18.38,18.94,7],[17.80,18.38,8],[0,17.80,9]];
+function skySqmBortle(s){
+  for(var i=0;i<SKY_SQM_BORTLE.length;i++){var r=SKY_SQM_BORTLE[i];
+    if(s>=r[0]){if(r[2]===1)return 1;if(r[2]===9)return 9;return r[2]+(r[1]-s)/(r[1]-r[0])-0.5;}}
+  return 9;
+}
+var _skyLP=null,_skyLPp=null;
+function skyAtlasLoad(){
+  if(_skyLPp)return _skyLPp;
+  _skyLPp=fetch("lp-au.bin?v=1").then(function(r){if(!r.ok)throw new Error("atlas "+r.status);return r.arrayBuffer();}).then(function(buf){
+    var dv=new DataView(buf);
+    if(String.fromCharCode(dv.getUint8(0),dv.getUint8(1),dv.getUint8(2),dv.getUint8(3))!=="LPA1")throw new Error("atlas format");
+    var lat0=dv.getInt16(4,true),lon0=dv.getInt16(6,true),rows=dv.getUint16(8,true),cols=dv.getUint16(10,true);
+    var offs=new Uint32Array(rows);for(var i=0;i<rows;i++)offs[i]=dv.getUint32(12+4*i,true);
+    _skyLP={lat0:lat0,lon0:lon0,rows:rows,cols:cols,offs:offs,data:new Uint8Array(buf,12+4*rows),cache:{}};
+    return _skyLP;
+  }).catch(function(e){_skyLPp=null;throw e;});
+  return _skyLPp;
+}
+function skyAtlasRow(y){
+  var L=_skyLP,c=L.cache[y];if(c)return c;
+  var row=new Uint8Array(L.cols),p=L.offs[y],x=0,d=L.data;
+  while(x<L.cols){var v=d[p++],n=0,sh=0,b;do{b=d[p++];n|=(b&127)<<sh;sh+=7;}while(b&128);row.fill(v,x,x+n);x+=n;}
+  var keys=Object.keys(L.cache);if(keys.length>60)delete L.cache[keys[0]];
+  return(L.cache[y]=row);
+}
+// The atlas zone at a spot: the middle value of the 3 × 3 pixels around it (about 3 km)
+function skyAtlasZone(lat,lon){
+  var L=_skyLP;if(!L)return null;
+  var y=Math.floor(L.lat0-lat*120),x=Math.floor(lon*120-L.lon0);
+  if(y<1||y>=L.rows-1||x<1||x>=L.cols-1)return null;
+  var v=[];for(var j=-1;j<=1;j++){var r=skyAtlasRow(y+j);for(var i=-1;i<=1;i++)v.push(r[x+i]);}
+  v.sort(function(a,b){return a-b;});return v[4];
+}
+function skyAtlasBortle(lat,lon){var z=skyAtlasZone(lat,lon);return z==null?null:skySqmBortle(SKY_LP_SQM[z]);}
+function skyAtlasSqmTxt(lat,lon){
+  var z=skyAtlasZone(lat,lon);if(z==null)return"";
+  var lo=[22.0,21.99,21.93,21.89,21.81,21.69,21.51,21.25,20.91,20.49,20.02,19.50,18.95,18.38,17.80],hi=[22.0,21.99,21.93,21.89,21.81,21.69,21.51,21.25,20.91,20.49,20.02,19.50,18.95,18.38];
+  return z===0?"22.0 mag/arcsec² (zone 0)":z===14?"brighter than 17.8 mag/arcsec² (zone 7b)":(lo[z+1]||17.8).toFixed(2)+"–"+lo[z].toFixed(2)+" mag/arcsec² (zone "+SKY_LP_ZONE[z]+")";
 }

@@ -428,7 +428,7 @@ function renderChips(temp,effDP,rh,wind,fc){
     if(srS&&ssS){
       if(nowS<toEpoch(srS,sOff)){sunLbl="Sunrise";sunVal=fmtS(srS);sunSub="sunset "+fmtS(ssS);}
       else if(nowS<toEpoch(ssS,sOff)){sunLbl="Sunset";sunVal=fmtS(ssS);sunSub=nxS?"sunrise "+fmtS(nxS):"";}
-      else{sunLbl="Sunrise";sunVal=nxS?fmtS(nxS):"\u2014";sunSub="sunset was "+fmtS(ssS);}
+      else{sunLbl="Sunrise";sunVal=nxS?fmtS(nxS):"\u2014";sunSub="tomorrow";}
     }
   }
   var uvNow=null;
@@ -445,7 +445,7 @@ function renderChips(temp,effDP,rh,wind,fc){
    +tile("Dew point",deg(effDP),rh+"% humidity")
    +tile("Wind",Math.round(wind)+"<span style='font-size:11px'> km/h</span>",(gust!=null&&gust>GUST_SHOW)?"gusts to "+Math.round(gust):bft.charAt(0).toUpperCase()+bft.slice(1))
    +tile("UV index \u203A",uvNow==null?"\u2014":String(Math.round(uvNow)),uvLbl||"no data","showUVPop()")
-   +tile(sunLbl,sunVal,sunSub)
+   +tile(sunLbl+" \u203A",sunVal,"<span id='sky-sun-sub'>"+(window._skySunSub&&window._skySunSub.k===sunLbl+sunVal?window._skySunSub.h:sunSub)+"</span>","openSky()")
    +tile("Moon &amp; tides \u203A",moon.emoji,moon.name,"showSunMoonPop()");
   fetchTides();
 }
