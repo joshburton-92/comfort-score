@@ -5,6 +5,7 @@ function renderForecast(fc){
   window._FC=fc;
   render7Day(fc);
   document.getElementById("forecast-wrap").style.display="block";
+  if(typeof fcMapUpdate==="function")fcMapUpdate();   // the map under the tiles (fcmap.js)
 }
 
 // ── Washing feature ────────────────────────────────────────────────────────

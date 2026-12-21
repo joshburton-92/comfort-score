@@ -481,16 +481,32 @@ function sunTwilight(lat,lon,t0){
   for(var t=t0;t<=t0+86400000;t+=300000){var s=skySun(t,lat,lon).alt;if(s>best){best=s;bestT=t;}if(s>-6){if(a==null)a=t;b=t;}}
   return{from:a,to:b,top:best,topT:bestT};
 }
-// Each day's low is the night after it: the coldest hour between that day's high and the next
-// day's high. The last day has no next high, so it runs to the end of the data ("so far").
+// Each day's high is the hottest it gets after that morning's low, and its low is the night after
+// it. After a hot day it can still be hotter at midnight than it gets the next afternoon (35° at
+// midnight, 29° by dawn, then 33°); by the calendar the next day's high would be 35° at midnight,
+// and the night's low would be cut off there too. So the morning's low is found first (the coldest
+// hour from 6 pm the evening before to 10 am), and only the hours from then on count for the high.
+// daily.temperature_2m_max is corrected here, once, so everything that reads it agrees.
+// The low is the coldest hour between that day's high and the next day's high. The last day has
+// no next high, so it runs to the end of the data ("so far").
 function fcNightLows(fc){
   var D=fc&&fc.daily,H=fc&&fc.hourly;if(!D||!D.time||!H||!H.time||!H.temperature_2m)return;
   var T=H.temperature_2m,byDay={};
   for(var i=0;i<H.time.length;i++){var k=H.time[i].slice(0,10);(byDay[k]=byDay[k]||[]).push(i);}
-  var peak=function(ix){var b=-1;(ix||[]).forEach(function(j){if(T[j]!=null&&(b<0||T[j]>T[b]))b=j;});return b;};
+  var hr=function(j){return parseInt(H.time[j].slice(11,13),10);};
+  var hottest=function(ix){var b=-1;ix.forEach(function(j){if(T[j]!=null&&(b<0||T[j]>T[b]))b=j;});return b;};
+  var peaks=D.time.map(function(day,d){
+    var ix=byDay[day]||[],eve=d>0?byDay[D.time[d-1]]||[]:[],lo=-1;
+    eve.filter(function(j){return hr(j)>=18;}).concat(ix.filter(function(j){return hr(j)<=10;}))
+      .forEach(function(j){if(T[j]!=null&&(lo<0||T[j]<=T[lo]))lo=j;});
+    var p=hottest(ix.filter(function(j){return j>=lo;}));
+    // Only step in when the day's hottest hour was left over from the night before
+    if(p>=0&&hottest(ix)<lo&&D.temperature_2m_max)D.temperature_2m_max[d]=T[p];
+    return p;
+  });
   D.low_after=[];D.low_after_part=[];
   for(var d=0;d<D.time.length;d++){
-    var p=peak(byDay[D.time[d]]),nx=d+1<D.time.length?byDay[D.time[d+1]]:null,q=nx&&nx.length>=20?peak(nx):-1;
+    var p=peaks[d],nx=d+1<D.time.length?byDay[D.time[d+1]]:null,q=nx&&nx.length>=20?peaks[d+1]:-1;
     var end=q>=0?q:T.length-1,lo=null;
     if(p>=0)for(var j=p+1;j<=end;j++)if(T[j]!=null&&(lo==null||T[j]<lo))lo=T[j];
     D.low_after.push(lo);D.low_after_part.push(q<0);
@@ -700,6 +716,8 @@ function showHowItWorks(){
     +"<div style='margin-bottom:12px'>A drying index is calculated from vapour pressure deficit, wind, and temperature. This estimates how quickly moisture evaporates from fabric. Forecast slots are scanned to find usable drying windows, accounting for sunset, incoming rain, and overnight freezes.</div>"
     +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Where in the world?</div>"
     +"<div style='margin-bottom:12px'>Compares current conditions against nearly 200 cities worldwide, showing the top and bottom scorers alongside five major reference cities. Scores are calculated using your current preference settings, including rain if you've switched it on — so the ranking reflects your personal comfort profile, not a universal standard. A 🌧️ marks cities where it's raining. Tap any city to load its full Comfort Score.</div>"
+    +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Forecast map</div>"
+    +"<div style='margin-bottom:12px'>Shows about 100 km around the place you’ve loaded. Temperature gives each place’s high and the low the night after it, the same as the day tiles. Comfort gives its best hour’s Comfort Score that day, using your preferences and, with sleep comfort on, your waking hours only; for today it looks at the hours still to come. Places with a climate profile are shown first, and evenly spaced points fill the gaps. Each named place’s forecast is worked out for its own height, so hills and plains differ, but the forecast model can’t see every valley. Tap a place for its details, or Expand to move around and zoom in for more.</div>"
     +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Climate Explorer</div>"
     +"<div style='margin-bottom:12px'>Tap Climate at the top to open the Climate Explorer. It shows monthly climate averages for the most relevant climate profile within about 100 km, chosen on distance and height (100 m of height counts as 10 km). When that profile is more than 20 km away the Explorer names it. It shows that profile's own figures, not adjusted for any difference in height; the heatwave, coldwave and warmer/cooler checks do adjust temperatures, by about 0.65°C per 100 m. It covers average highs and lows, dew point, rainfall, and snowfall across the year, plus annual sunshine hours and wind. Tap any month bar or label for a detailed breakdown. Beneath that, the Liveability Score rates how well the location's year-round climate matches your liveability preferences, and the climate map shows how every location in the database scores for you — tap any marker to load it. Data sourced from national meteorological services and WMO records. Each location uses the closest suitable station or dataset available; where a figure isn't recorded there, it has been estimated from the surrounding terrain and nearby stations. Some values, particularly for remote or data-sparse locations, are therefore approximate — and because the heatwave index is built from these figures, its readings are only as reliable as the climate data behind them.</div>"
     +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>UV Index</div>"

@@ -64,6 +64,48 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
 @media (prefers-reduced-motion:reduce){#splash .sp-ring,#splash .sp-bub{animation:none}#splash .sp-bub{display:none}#splash .sp-msg b i{animation:none;opacity:1}}
 </style>
 <link rel="stylesheet" href="app.css?v=18"/>
+<!-- Forecast map (js/fcmap.js). Kept here, after app.css, so the theme setting switches its dark block too -->
+<style>
+#fm-wrap{margin-top:14px;padding-top:12px;border-top:1px solid var(--divider)}
+.fm-bar{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+.fm-seg{display:flex;flex:1;gap:3px;padding:3px;border-radius:12px;background:var(--range-bg)}
+.fm-seg button,.fm-day,.fm-exp-btn{font:inherit;font-size:13px;font-weight:800;color:var(--text-muted);background:transparent;border:0;border-radius:9px;min-height:34px;padding:0 10px;cursor:pointer;white-space:nowrap}
+.fm-seg button{flex:1}
+.fm-exp-btn{border:1px solid var(--card-border);min-height:40px;border-radius:12px}
+.fm-seg button.active,.fm-day.active{background:#2380ae;color:#fff}
+#fm-days{display:flex;gap:4px;overflow-x:auto;margin-bottom:8px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+#fm-days::-webkit-scrollbar{display:none}
+.fm-day{flex:1 0 auto;padding:0 8px;min-height:36px}
+.fm-box{position:relative}
+#fc-map{height:280px;border-radius:12px;overflow:hidden;isolation:isolate;background:#cfe0e6;font-family:inherit}
+#fc-map .leaflet-tile-pane{filter:saturate(.6) brightness(1.04)}
+#fc-map .leaflet-control-attribution{font-size:9px;line-height:1.4}
+.fm-pin{outline:none}
+.fm-dot{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:#10222c;border:1.5px solid #fff;box-sizing:border-box}
+.fm-dot.home{left:-6px;top:-6px;width:12px;height:12px;background:#2380ae;border-width:2px}
+.fm-lab{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:22px;padding:2px 7px;box-sizing:border-box;border-radius:11px;white-space:nowrap;line-height:1.15;box-shadow:0 1px 4px rgba(0,0,0,.35);cursor:pointer}
+.fm-lab::after{content:"";position:absolute;inset:-6px}
+.fm-lab b{font-size:13.5px;font-weight:800}.fm-lab i{font-size:11px;font-weight:700;font-style:normal;margin-left:4px}
+.fm-lab em{font-size:10.5px;font-weight:700;font-style:normal;max-width:98px;overflow:hidden;text-overflow:ellipsis}
+.fm-r{left:6px;top:0;transform:translateY(-50%)}.fm-l{right:6px;top:0;transform:translateY(-50%)}
+.fm-t{left:0;bottom:6px;transform:translateX(-50%)}.fm-b{left:0;top:6px;transform:translateX(-50%)}
+.fm-lab.home{box-shadow:0 0 0 2px #fff,0 0 0 4px #2380ae,0 2px 6px rgba(0,0,0,.4)}
+.fm-lab.sel:not(.home),.fm-pin:focus-visible .fm-lab{box-shadow:0 0 0 2px #fff,0 0 0 4px #10222c}
+#fm-msg{display:none;position:absolute;z-index:2;left:50%;bottom:24px;transform:translateX(-50%);padding:6px 12px;border-radius:14px;background:rgba(16,34,44,.88);color:#fff;font-size:12px;font-weight:700;max-width:90%;box-sizing:border-box;text-align:center}
+#fm-msg button{font:inherit;color:#9adcff;background:none;border:0;padding:4px;text-decoration:underline;cursor:pointer}
+#fm-info{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:62px;padding-top:8px;font-size:12.5px;font-weight:600;color:var(--text);line-height:1.45}
+.fm-i-t{min-width:0}.fm-i-n{font-size:14px;font-weight:800;color:var(--text-head)}.fm-i-n small{font-size:12px;font-weight:700;color:var(--text-muted)}
+.fm-i-h{font-size:11.5px;color:var(--text-muted);text-align:right;flex:0 1 90px}
+.fm-load{font:inherit;font-size:13px;font-weight:800;color:#fff;background:#2380ae;border:0;border-radius:12px;min-height:40px;padding:0 14px;cursor:pointer;flex:none}
+#fm-wrap.fm-exp{position:fixed;inset:0;z-index:4000;margin:0;border:0;display:flex;flex-direction:column;background:#e6f3f8;padding:calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 10px) calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 10px)}
+.fm-exp .fm-box{flex:1;min-height:0}.fm-exp #fc-map{height:100%}
+@media(prefers-color-scheme:dark){
+  #fc-map{background:#17262f}
+  #fc-map .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) saturate(.45) brightness(.92) contrast(.82)}
+  #fc-map .leaflet-control-attribution{background:rgba(16,30,40,.8);color:#b9cbd5}#fc-map .leaflet-control-attribution a{color:#8fd0f2}
+  #fm-wrap.fm-exp{background:#0f2029}
+}
+</style>
 </head>
 <body class="view-forecast">
 <div id="splash" role="status" aria-live="polite" aria-label="Getting comfy">
@@ -165,6 +207,19 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
           <button class="fc-nav fc-nav-l" onclick="fc7Scroll(-1)" aria-label="Scroll left">&#8249;</button>
           <div class="forecast-strip" id="forecast-strip-7"><div class="forecast-row" id="forecast-row-7"></div></div>
           <button class="fc-nav fc-nav-r" onclick="fc7Scroll(1)" aria-label="Scroll right">&#8250;</button>
+        </div>
+        <!-- Forecast map: drawn by js/fcmap.js once it's nearly on screen -->
+        <div id="fm-wrap">
+          <div class="fm-bar">
+            <div class="fm-seg" role="group" aria-label="Show on the map">
+              <button id="fm-m-temp" onclick="fcMapSetMode('temp')">Temperature</button>
+              <button id="fm-m-comfort" onclick="fcMapSetMode('comfort')">Comfort</button>
+            </div>
+            <button class="fm-exp-btn" id="fm-exp-btn" onclick="fcMapExpand()">&#x2922; Expand</button>
+          </div>
+          <div id="fm-days" role="group" aria-label="Day on the map"></div>
+          <div class="fm-box"><div id="fc-map" role="region" aria-label="Forecast map of nearby places"></div><div id="fm-msg" role="status"></div></div>
+          <div id="fm-info" aria-live="polite"></div>
         </div>
       </div>
     </div>
@@ -281,7 +336,7 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
 </div>
 
 <script src="climatology-core.js" async onerror="window.CLIM_FAIL=true;if(window.climReady)climReady();"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" async onload="if(window._leafletReady)_leafletReady()"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" async onload="if(window._leafletReady)_leafletReady();if(window.fcMapDraw)fcMapDraw()"></script>
 <div class="pop-ov" id="pop-ov" onclick="closePop()">
   <div class="pop" onclick="event.stopPropagation()">
     <div class="pop-ttl" id="pop-ttl"></div>
@@ -617,14 +672,15 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
   </div>
 </div>
 
-<script src="js/core.js?v=9" defer></script>
+<script src="js/core.js?v=11" defer></script>
 <script src="js/sync.js?v=4" defer></script>
 <script src="js/hazards.js?v=6" defer></script>
 <script src="js/app.js?v=10" defer></script>
-<script src="js/forecast.js?v=5" defer></script>
+<script src="js/forecast.js?v=6" defer></script>
 <script src="js/climate.js?v=8" defer></script>
 <script src="js/indoors.js?v=11" defer></script>
 <script src="js/sky.js?v=4" defer></script>
+<script src="js/fcmap.js?v=1" defer></script>
 <script src="js/init.js?v=7" defer></script>
 </body>
 </html>
