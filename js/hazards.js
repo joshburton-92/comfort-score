@@ -18,7 +18,8 @@ function uvAnnotationDaytime(uv){
   return{c:"ann-uv",t:"UV extreme ☠️"};
 }
 function isCurrentlyDaytime(fc){
-  // Returns true if current time is between today's sunrise and sunset
+  // Is the sun up? Worked out from its position, so polar night and midnight sun are right too
+  if(fc&&fc.latitude!=null&&typeof skySun==="function")return skySun(Date.now(),fc.latitude,fc.longitude).alt>-0.833;
   if(!fc||!fc.daily||!fc.daily.sunrise||!fc.daily.sunset)return false;
   var tz=fc.timezone,tzOff=getTZOffsetMin(tz),now=Date.now();
   var todayStr=new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
@@ -288,12 +289,13 @@ function hwInfo(s){
 // so a day sitting mid-event still reads high even as the event winds down.
 function heatwaveDays(fc,clim){
   if(!fc||!fc.daily||!fc.daily.time||!clim)return null;
-  var dates=fc.daily.time,tx=fc.daily.temperature_2m_max,tn=fc.daily.temperature_2m_min;
+  var dates=fc.daily.time,tx=fc.daily.temperature_2m_max,tn=fc.daily.temperature_2m_min,la=fc.daily.low_after;
   if(!tx||!tn)return null;
   var n=dates.length,dmt=[],i,j,map={};
+  // Each day's high with the low the night after it (the coldest hour before the next day's high)
   for(i=0;i<n;i++){
-    dmt.push((i+1<n&&tx[i]!==null&&tx[i]!==undefined&&tn[i+1]!==null&&tn[i+1]!==undefined)
-      ?(tx[i]+tn[i+1])/2:null);
+    var lowN=la&&la[i]!=null&&!(fc.daily.low_after_part||[])[i]?la[i]:(i+1<n?tn[i+1]:null);
+    dmt.push(tx[i]!=null&&lowN!=null?(tx[i]+lowN)/2:null);
   }
   for(i=30;i<n-2;i++){
     var mo=parseInt(dates[i].slice(5,7),10),dm=Math.abs(mo-clim.peak);
@@ -389,11 +391,12 @@ function cwInfo(s,e){
 // Same per-calendar-day scan as heatwaveDays, mirrored for cold
 function coldwaveDays(fc,clim){
   if(!fc||!fc.daily||!fc.daily.time||!clim)return null;
-  var dates=fc.daily.time,tx=fc.daily.temperature_2m_max,tn=fc.daily.temperature_2m_min;
+  var dates=fc.daily.time,tx=fc.daily.temperature_2m_max,tn=fc.daily.temperature_2m_min,la=fc.daily.low_after;
   if(!tx||!tn)return null;
   var n=dates.length,dmt=[],i,j,map={};
   for(i=0;i<n;i++){
-    dmt.push((i+1<n&&tx[i]!=null&&tn[i+1]!=null)?(tx[i]+tn[i+1])/2:null);
+    var lowN=la&&la[i]!=null&&!(fc.daily.low_after_part||[])[i]?la[i]:(i+1<n?tn[i+1]:null);
+    dmt.push(tx[i]!=null&&lowN!=null?(tx[i]+lowN)/2:null);
   }
   for(i=30;i<n-2;i++){
     var mo=parseInt(dates[i].slice(5,7),10),dm=Math.abs(mo-clim.peak);

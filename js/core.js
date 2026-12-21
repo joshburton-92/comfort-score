@@ -409,6 +409,93 @@ function moonPhase(){
   else              {emoji="🌑";name="New moon";}
   return{emoji:emoji,name:name};
 }
+// ── The sun's position ───────────────────────────────────────────────────────
+// Low-precision formulas, good to a fraction of a degree: plenty for rise and set times.
+// Low-precision formulas (good to a fraction of a degree, plenty for rise/set times and altitudes)
+var SKY_RAD=Math.PI/180,SKY_E=23.4397*SKY_RAD;
+function skyDays(ms){return ms/86400000-10957.5;}            // days since J2000.0
+function skySid(d,lw){return SKY_RAD*(280.16+360.9856235*d)-lw;}
+function skyAltAz(H,phi,dec){
+  var alt=Math.asin(Math.sin(phi)*Math.sin(dec)+Math.cos(phi)*Math.cos(dec)*Math.cos(H));
+  var az=Math.atan2(Math.sin(H),Math.cos(H)*Math.sin(phi)-Math.tan(dec)*Math.cos(phi));
+  return{alt:alt/SKY_RAD,az:(az/SKY_RAD+180+360)%360};        // azimuth from north, clockwise
+}
+function skySunCoords(d){
+  var M=SKY_RAD*(357.5291+0.98560028*d);
+  var C=SKY_RAD*(1.9148*Math.sin(M)+0.02*Math.sin(2*M)+0.0003*Math.sin(3*M));
+  var L=M+C+SKY_RAD*102.9372+Math.PI;
+  return{dec:Math.asin(Math.sin(SKY_E)*Math.sin(L)),ra:Math.atan2(Math.sin(L)*Math.cos(SKY_E),Math.cos(L)),dist:149598000};
+}
+function skyMoonCoords(d){
+  var L=SKY_RAD*(218.316+13.176396*d),M=SKY_RAD*(134.963+13.064993*d),F=SKY_RAD*(93.272+13.229350*d);
+  var l=L+SKY_RAD*6.289*Math.sin(M),b=SKY_RAD*5.128*Math.sin(F);
+  return{ra:Math.atan2(Math.sin(l)*Math.cos(SKY_E)-Math.tan(b)*Math.sin(SKY_E),Math.cos(l)),
+    dec:Math.asin(Math.sin(b)*Math.cos(SKY_E)+Math.cos(b)*Math.sin(SKY_E)*Math.sin(l)),dist:385001-20905*Math.cos(M)};
+}
+function skySun(ms,lat,lon){var d=skyDays(ms),c=skySunCoords(d);return skyAltAz(skySid(d,-lon*SKY_RAD)-c.ra,lat*SKY_RAD,c.dec);}
+
+// ── Fixing up a forecast as it arrives ─────────────────────────────────────────
+// Near the poles the forecast gives midnight for days the sun never rises or never sets. Above 60°
+// the times are worked out from the sun's position instead, and every day is marked: "normal",
+// "polarNight", "midnightSun", "riseOnly" (the sun comes up and stays up) or "setOnly".
+// Days stay usable as a daylight window: none in polar night, the whole day in midnight sun.
+function fcFixSun(fc){
+  var D=fc&&fc.daily;if(!D||!D.time||fc.latitude==null)return;
+  var lat=fc.latitude,lon=fc.longitude,off=(fc.utc_offset_seconds||0)*1000,H0=-0.833;
+  var fmt=function(ms){return new Date(ms+off).toISOString().slice(0,16);};
+  D.sunrise=D.sunrise||[];D.sunset=D.sunset||[];D.sun_state=[];
+  for(var i=0;i<D.time.length;i++){
+    if(Math.abs(lat)<60){D.sun_state.push("normal");continue;}
+    var t0=Date.parse(D.time[i]+"T00:00:00Z")-off,t1=t0+86400000,rise=null,set=null,top=-99,topT=t0;
+    var prev=skySun(t0,lat,lon).alt,up0=prev>H0;
+    for(var t=t0+300000;t<=t1;t+=300000){
+      var a=skySun(t,lat,lon).alt;
+      if(a>top){top=a;topT=t;}
+      if(prev<=H0&&a>H0&&rise==null)rise=t-300000+300000*(H0-prev)/(a-prev);
+      if(prev>H0&&a<=H0&&set==null)set=t-300000+300000*(prev-H0)/(prev-a);
+      prev=a;
+    }
+    var st;
+    if(rise==null&&set==null){st=up0?"midnightSun":"polarNight";
+      D.sunrise[i]=st==="midnightSun"?fmt(t0):fmt(topT);D.sunset[i]=st==="midnightSun"?fmt(t1):fmt(topT);}
+    else if(set==null){st="riseOnly";D.sunrise[i]=fmt(rise);D.sunset[i]=fmt(t1);}
+    else if(rise==null){st="setOnly";D.sunrise[i]=fmt(t0);D.sunset[i]=fmt(set);}
+    else{st="normal";D.sunrise[i]=fmt(rise);D.sunset[i]=fmt(set);}
+    D.sun_state.push(st);
+  }
+}
+// When polar night ends or the midnight sun stops: the first day the sun gets above (or dips below)
+// the horizon, searched day by day up to half a year ahead
+function sunPolarNext(lat,lon,fromMs,state){
+  for(var d=0;d<200;d++){
+    var t0=fromMs+d*86400000,hi=-99,lo=99;
+    for(var h=0;h<24;h+=0.5){var a=skySun(t0+h*3600000,lat,lon).alt;if(a>hi)hi=a;if(a<lo)lo=a;}
+    if(state==="polarNight"&&hi>-0.833)return t0;
+    if(state==="midnightSun"&&lo<-0.833)return t0;
+  }
+  return null;
+}
+// Light enough to see by without lamps (civil twilight, sun above −6°) on a day of polar night
+function sunTwilight(lat,lon,t0){
+  var a=null,b=null,best=-99,bestT=t0;
+  for(var t=t0;t<=t0+86400000;t+=300000){var s=skySun(t,lat,lon).alt;if(s>best){best=s;bestT=t;}if(s>-6){if(a==null)a=t;b=t;}}
+  return{from:a,to:b,top:best,topT:bestT};
+}
+// Each day's low is the night after it: the coldest hour between that day's high and the next
+// day's high. The last day has no next high, so it runs to the end of the data ("so far").
+function fcNightLows(fc){
+  var D=fc&&fc.daily,H=fc&&fc.hourly;if(!D||!D.time||!H||!H.time||!H.temperature_2m)return;
+  var T=H.temperature_2m,byDay={};
+  for(var i=0;i<H.time.length;i++){var k=H.time[i].slice(0,10);(byDay[k]=byDay[k]||[]).push(i);}
+  var peak=function(ix){var b=-1;(ix||[]).forEach(function(j){if(T[j]!=null&&(b<0||T[j]>T[b]))b=j;});return b;};
+  D.low_after=[];D.low_after_part=[];
+  for(var d=0;d<D.time.length;d++){
+    var p=peak(byDay[D.time[d]]),nx=d+1<D.time.length?byDay[D.time[d+1]]:null,q=nx&&nx.length>=20?peak(nx):-1;
+    var end=q>=0?q:T.length-1,lo=null;
+    if(p>=0)for(var j=p+1;j<=end;j++)if(T[j]!=null&&(lo==null||T[j]<lo))lo=T[j];
+    D.low_after.push(lo);D.low_after_part.push(q<0);
+  }
+}
 function renderChips(temp,effDP,rh,wind,fc){
   var moon=moonPhase();
   window._sunMoonData={moon:moon,tidesHtml:"<span style='color:var(--text-muted)'>Loading tides\u2026</span>"};
@@ -416,8 +503,8 @@ function renderChips(temp,effDP,rh,wind,fc){
   var hiLo="";
   if(fc&&fc.daily&&fc.daily.time){
     var hlDay=new Intl.DateTimeFormat("en-CA",{timeZone:fc.timezone,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()),hlI=fc.daily.time.indexOf(hlDay);
-    var hx=hlI>=0&&fc.daily.temperature_2m_max?fc.daily.temperature_2m_max[hlI]:null,hn=hlI>=0&&fc.daily.temperature_2m_min?fc.daily.temperature_2m_min[hlI]:null;
-    if(hx!=null&&hn!=null)hiLo="\u2191"+String(Math.round(toDisp(hx))).replace("-","\u2212")+"\u00B0 \u2193"+String(Math.round(toDisp(hn))).replace("-","\u2212")+"\u00B0 today";
+    var hx=hlI>=0&&fc.daily.temperature_2m_max?fc.daily.temperature_2m_max[hlI]:null,la=fc.daily.low_after,hn=hlI>=0?(la&&la[hlI]!=null?la[hlI]:fc.daily.temperature_2m_min?fc.daily.temperature_2m_min[hlI]:null):null;
+    if(hx!=null&&hn!=null)hiLo="\u2191"+String(Math.round(toDisp(hx))).replace("-","\u2212")+"\u00B0 \u2193"+String(Math.round(toDisp(hn))).replace("-","\u2212")+"\u00B0 tonight";
   }
   // Sun tile leads with whichever of sunrise/sunset comes next
   var sunLbl="Sunrise",sunVal="\u2014",sunSub="";
@@ -425,8 +512,18 @@ function renderChips(temp,effDP,rh,wind,fc){
     var sTz=fc.timezone,sOff=getTZOffsetMin(sTz),sI=fc.daily.time.indexOf(new Intl.DateTimeFormat("en-CA",{timeZone:sTz,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()));
     var fmtS=function(x){return x?new Intl.DateTimeFormat("en-AU",{timeZone:sTz,hour:"numeric",minute:"2-digit",hour12:true}).format(new Date(toEpoch(x,sOff))).toLowerCase().replace(" ",""):"";};
     var srS=sI>=0?fc.daily.sunrise[sI]:null,ssS=sI>=0?fc.daily.sunset[sI]:null,nxS=sI>=0?fc.daily.sunrise[sI+1]:null,nowS=Date.now();
-    if(srS&&ssS){
-      if(nowS<toEpoch(srS,sOff)){sunLbl="Sunrise";sunVal=fmtS(srS);sunSub="sunset "+fmtS(ssS);}
+    var stS=sI>=0&&fc.daily.sun_state?fc.daily.sun_state[sI]:"normal";
+    var dayFmt=function(ms){return new Date(ms).toLocaleDateString("en-AU",{day:"numeric",month:"short",timeZone:sTz});};
+    if(stS==="polarNight"||stS==="midnightSun"){
+      var nxP=sunPolarNext(fc.latitude,fc.longitude,nowS,stS);
+      sunLbl=stS==="polarNight"?"Polar night":"Midnight sun";sunVal=stS==="polarNight"?"No sunrise":"No sunset";
+      sunSub=nxP?(stS==="polarNight"?"sun returns ":"sets again ")+dayFmt(nxP):"";
+    }
+    else if(stS==="riseOnly"&&srS&&nowS>=toEpoch(srS,sOff)){sunLbl="Midnight sun";sunVal="No sunset";sunSub="up from "+fmtS(srS);}
+    else if(stS==="setOnly"&&ssS&&nowS>=toEpoch(ssS,sOff)){sunLbl="Polar night";sunVal="No sunrise";sunSub="set at "+fmtS(ssS);}
+    else if(srS&&ssS){
+      if(stS==="setOnly"&&nowS<toEpoch(ssS,sOff)){sunLbl="Sunset";sunVal=fmtS(ssS);sunSub="last until the polar night ends";}
+      else if(nowS<toEpoch(srS,sOff)){sunLbl="Sunrise";sunVal=fmtS(srS);sunSub="sunset "+fmtS(ssS);}
       else if(nowS<toEpoch(ssS,sOff)){sunLbl="Sunset";sunVal=fmtS(ssS);sunSub=nxS?"sunrise "+fmtS(nxS):"";}
       else{sunLbl="Sunrise";sunVal=nxS?fmtS(nxS):"\u2014";sunSub="tomorrow";}
     }
@@ -445,7 +542,7 @@ function renderChips(temp,effDP,rh,wind,fc){
    +tile("Dew point",deg(effDP),rh+"% humidity")
    +tile("Wind",Math.round(wind)+"<span style='font-size:11px'> km/h</span>",(gust!=null&&gust>GUST_SHOW)?"gusts to "+Math.round(gust):bft.charAt(0).toUpperCase()+bft.slice(1))
    +tile("UV index \u203A",uvNow==null?"\u2014":String(Math.round(uvNow)),uvLbl||"no data","showUVPop()")
-   +tile(sunLbl+" \u203A",sunVal,"<span id='sky-sun-sub'>"+(window._skySunSub&&window._skySunSub.k===sunLbl+sunVal?window._skySunSub.h:sunSub)+"</span>","openSky()")
+   +tile(sunLbl+" \u203A",sunVal,"<span id='sky-sun-sub' data-k='"+sunLbl+sunVal+"'>"+(window._skySunSub&&window._skySunSub.k===sunLbl+sunVal?window._skySunSub.h:sunSub)+"</span>","openSky()")
    +tile("Moon &amp; tides \u203A",moon.emoji,moon.name,"showSunMoonPop()");
   fetchTides();
 }
@@ -456,7 +553,14 @@ function showSunMoonPop(){
   if(fc&&fc.daily&&fc.daily.sunrise&&fc.daily.time){
     var tz=fc.timezone,off=getTZOffsetMin(tz),i=fc.daily.time.indexOf(new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()));
     var fmt=function(x){return new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"numeric",minute:"2-digit",hour12:true}).format(new Date(toEpoch(x,off))).toLowerCase().replace(" ","");};
-    if(i>=0&&fc.daily.sunrise[i]&&fc.daily.sunset[i]){
+    var pst=fc.daily.sun_state&&i>=0?fc.daily.sun_state[i]:"normal";
+    if(pst==="polarNight"||pst==="midnightSun"){
+      var tw=sunTwilight(fc.latitude,fc.longitude,toEpoch(fc.daily.time[i]+"T00:00",off));
+      sr=pst==="polarNight"?"None":"Up all day";ss=pst==="polarNight"?"Polar night":"Midnight sun";
+      var hm=function(ms){return new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"numeric",minute:"2-digit",hour12:true}).format(new Date(ms)).toLowerCase().replace(" ","");};
+      len=pst==="midnightSun"?"24h of daylight":tw.from!=null?"twilight "+hm(tw.from)+"–"+hm(tw.to):"dark all day";
+    }
+    else if(i>=0&&fc.daily.sunrise[i]&&fc.daily.sunset[i]){
       sr=fmt(fc.daily.sunrise[i]);ss=fmt(fc.daily.sunset[i]);
       var mins=Math.round((toEpoch(fc.daily.sunset[i],off)-toEpoch(fc.daily.sunrise[i],off))/60000);
       len=Math.floor(mins/60)+"h "+(mins%60)+"m of daylight";

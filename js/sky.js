@@ -8,28 +8,7 @@
 // and how clear the air is. All of it is a forecast of likelihood, worded that way.
 
 // ── Sun and moon ─────────────────────────────────────────────────────────────
-// Low-precision formulas (good to a fraction of a degree, plenty for rise/set times and altitudes)
-var SKY_RAD=Math.PI/180,SKY_E=23.4397*SKY_RAD;
-function skyDays(ms){return ms/86400000-10957.5;}            // days since J2000.0
-function skySid(d,lw){return SKY_RAD*(280.16+360.9856235*d)-lw;}
-function skyAltAz(H,phi,dec){
-  var alt=Math.asin(Math.sin(phi)*Math.sin(dec)+Math.cos(phi)*Math.cos(dec)*Math.cos(H));
-  var az=Math.atan2(Math.sin(H),Math.cos(H)*Math.sin(phi)-Math.tan(dec)*Math.cos(phi));
-  return{alt:alt/SKY_RAD,az:(az/SKY_RAD+180+360)%360};        // azimuth from north, clockwise
-}
-function skySunCoords(d){
-  var M=SKY_RAD*(357.5291+0.98560028*d);
-  var C=SKY_RAD*(1.9148*Math.sin(M)+0.02*Math.sin(2*M)+0.0003*Math.sin(3*M));
-  var L=M+C+SKY_RAD*102.9372+Math.PI;
-  return{dec:Math.asin(Math.sin(SKY_E)*Math.sin(L)),ra:Math.atan2(Math.sin(L)*Math.cos(SKY_E),Math.cos(L)),dist:149598000};
-}
-function skyMoonCoords(d){
-  var L=SKY_RAD*(218.316+13.176396*d),M=SKY_RAD*(134.963+13.064993*d),F=SKY_RAD*(93.272+13.229350*d);
-  var l=L+SKY_RAD*6.289*Math.sin(M),b=SKY_RAD*5.128*Math.sin(F);
-  return{ra:Math.atan2(Math.sin(l)*Math.cos(SKY_E)-Math.tan(b)*Math.sin(SKY_E),Math.cos(l)),
-    dec:Math.asin(Math.sin(b)*Math.cos(SKY_E)+Math.cos(b)*Math.sin(SKY_E)*Math.sin(l)),dist:385001-20905*Math.cos(M)};
-}
-function skySun(ms,lat,lon){var d=skyDays(ms),c=skySunCoords(d);return skyAltAz(skySid(d,-lon*SKY_RAD)-c.ra,lat*SKY_RAD,c.dec);}
+// The sun's position (skySun and friends) lives in core.js, as the whole app uses it.
 function skyMoon(ms,lat,lon){
   var d=skyDays(ms),c=skyMoonCoords(d),p=skyAltAz(skySid(d,-lon*SKY_RAD)-c.ra,lat*SKY_RAD,c.dec);
   p.alt-=0.95*Math.cos(p.alt*SKY_RAD);                         // parallax: the moon sits a little lower than geocentric
@@ -94,7 +73,7 @@ function skyFetchMulti(pts,days){
     +"&hourly="+SKY_VARS+"&daily=sunrise,sunset&timezone=auto&forecast_days="+(days||4)+"&past_days=1";
   return fetchJSONTimeout("https://api.open-meteo.com/v1/forecast?"+q,12000)
     .catch(function(){return fetchJSONTimeout("/api/om?"+q,12000);})
-    .then(function(d){return Array.isArray(d)?d:[d];});
+    .then(function(d){d=Array.isArray(d)?d:[d];d.forEach(function(f){if(f&&f.daily)fcFixSun(f);});return d;});
 }
 // Everything the Sky pop-up and pills need for a place: the forecast overhead, and 80 and 150 km
 // towards the sunset and the sunrise. Kept for 30 minutes.
@@ -104,7 +83,9 @@ function skyData(lat,lon){
   var now=Date.now(),noon=now-((now/3600000)%24)*3600000;
   var ss=skyCross(function(t){return skySun(t,lat,lon).alt;},now-6*3600000,30,-0.833,false)||now;
   var sr=skyCross(function(t){return skySun(t,lat,lon).alt;},now-6*3600000,30,-0.833,true)||now;
-  var azS=skySun(ss,lat,lon).az,azR=skySun(sr,lat,lon).az;
+  var lowT=now,lowA=99;for(var q=now;q<now+86400000;q+=600000){var qa=skySun(q,lat,lon).alt;if(qa<lowA){lowA=qa;lowT=q;}}
+  var azS=skyCross(function(t){return skySun(t,lat,lon).alt;},now-6*3600000,30,-0.833,false)?skySun(ss,lat,lon).az:skySun(lowT,lat,lon).az;
+  var azR=skyCross(function(t){return skySun(t,lat,lon).alt;},now-6*3600000,30,-0.833,true)?skySun(sr,lat,lon).az:azS;
   var pts=[[lat,lon],skyDest(lat,lon,azS,80),skyDest(lat,lon,azS,150),skyDest(lat,lon,azR,80),skyDest(lat,lon,azR,150)];
   var aq=fetchJSONTimeout("https://air-quality-api.open-meteo.com/v1/air-quality?latitude="+lat+"&longitude="+lon+"&hourly=aerosol_optical_depth&timezone=auto&forecast_days=4&past_days=1",9000).catch(function(){return null;});
   var p=Promise.all([skyFetchMulti(pts),aq,skyAtlasLoad().catch(function(){return null;})]).then(function(r){
@@ -167,8 +148,18 @@ function skyGlow(S,ms,far,rise){
 function skyEvents(S){
   var fc=S.home,D=fc.daily,now=Date.now(),out=[];
   for(var d=0;d<D.time.length;d++){
+    var st=(D.sun_state||[])[d]||"normal";
+    if(st==="midnightSun"){
+      var t0=skyMs(fc,D.time[d]+"T00:00"),lowT=null,lowA=99;
+      for(var q=t0-6*3600000;q<t0+18*3600000;q+=600000){var qa=skySun(q,S.lat,S.lon).alt;if(qa<lowA){lowA=qa;lowT=q;}}
+      if(lowT&&lowT>now-20*60000&&lowT<now+3.2*86400000&&!out.some(function(o){return Math.abs(o.ms-lowT)<6*3600000;})){
+        var g=skyGlow(S,lowT,S.sset,false);g.midnight=true;g.alt=lowA;g.az=skySun(lowT,S.lat,S.lon).az;g.best=[lowT-60*60000,lowT+60*60000];g.day=D.time[d];g.rise=false;out.push(g);}
+      continue;
+    }
+    if(st==="polarNight")continue;
     [["sunrise",true],["sunset",false]].forEach(function(e){
       if(!D[e[0]]||!D[e[0]][d])return;
+      if(e[1]&&st==="setOnly")return;if(!e[1]&&st==="riseOnly")return;
       var ms=skyMs(fc,D[e[0]][d]);if(ms<now-20*60000||ms>now+3.2*86400000)return;
       var r=skyGlow(S,ms,e[1]?S.srise:S.sset,e[1]);r.rise=e[1];r.day=D.time[d];out.push(r);
     });
@@ -181,7 +172,7 @@ function skyEvents(S){
 function skyBortle(lat,lon){
   var o=null;try{o=JSON.parse(localStorage.getItem("sky_bortle")||"{}")[lat.toFixed(2)+","+lon.toFixed(2)];}catch(e){}
   var at=typeof skyAtlasBortle==="function"?skyAtlasBortle(lat,lon):null,est=at!=null?at:skyBortleEst(lat,lon);
-  return{v:o!=null?o:(est!=null?est:4),est:est,set:o!=null,src:at!=null?"atlas":"towns"};
+  return{v:o!=null?o:(est!=null?est:4),est:est,set:o!=null,src:at!=null?"atlas":est!=null?"towns":"none"};
 }
 // One moment's stargazing, 0–10
 function skyStarAt(fc,ms,lat,lon,B,aq){
@@ -195,35 +186,50 @@ function skyStarAt(fc,ms,lat,lon,B,aq){
   if(rh!=null&&rh>92)tf*=0.85;if(vis!=null&&vis<15000)tf*=0.85;if(aod!=null&&aod>0.3)tf*=0.85;
   return{s:10*clear*mf*lf*tf,C:C,moonUp:mn.alt>0,lit:lit,rh:rh};
 }
-// A night's stargazing: the darkest stretch between dusk and dawn, its best window and what limits it
-function skyNight(fc,lat,lon,dayStr,B,aq){
-  var D=fc.daily,d=D.time.indexOf(dayStr);if(d<0||!D.sunset[d])return null;
-  var set=skyMs(fc,D.sunset[d]),sunAlt=function(t){return skySun(t,lat,lon).alt;};
-  var dusk=skyCross(sunAlt,set,8,-18,false),dark=-18;
-  if(!dusk){dusk=skyCross(sunAlt,set,8,-12,false);dark=-12;}
-  if(!dusk)return null;
-  var dawn=skyCross(sunAlt,dusk,14,dark,true)||dusk+6*3600000;
+// Dark stretches in the next three days: the sun below −18° (astronomical darkness), or below −12°
+// where it never gets that dark. Found from the sun itself, so polar night (dark most of the day)
+// and white nights (never dark) both work. Each is labelled by the evening it starts on.
+function skyDarkSpans(lat,lon,from,hours){
+  var out=[],step=600000,end=from+hours*3600000,lims=[-18,-12];
+  for(var li=0;li<lims.length&&!out.length;li++){
+    var lim=lims[li],start=null;
+    for(var t=from;t<=end;t+=step){
+      var dark=skySun(t,lat,lon).alt<lim;
+      if(dark&&start==null)start=t;
+      if((!dark||t+step>end)&&start!=null){if(t-start>=45*60000)out.push({dusk:start,dawn:t,dark:lim});start=null;}
+    }
+  }
+  return out;
+}
+// A night's stargazing within one dark stretch: its best window and what limits it
+function skyNight(fc,lat,lon,span,B,aq){
+  var dusk=span.dusk,dawn=Math.min(span.dawn,span.dusk+24*3600000);
   var pts=[];for(var t=dusk;t<=dawn;t+=30*60000){var p=skyStarAt(fc,t,lat,lon,B,aq);if(isNaN(p.s))continue;p.t=t;pts.push(p);}
   if(!pts.length)return null;
-  // Best two hours
   var bi=0,bs=-1;for(var i=0;i<pts.length;i++){var w=pts.slice(i,i+5),a=w.reduce(function(x,y){return x+y.s;},0)/w.length;if(a>bs){bs=a;bi=i;}}
   var top=Math.max.apply(null,pts.map(function(p){return p.s;})),a0=bi,a1=Math.min(pts.length-1,bi+4);
   while(a0>0&&pts[a0-1].s>=top-1.5)a0--;while(a1<pts.length-1&&pts[a1+1].s>=top-1.5)a1++;
   var win=pts.slice(a0,a1+1),score=Math.max(0,Math.min(10,Math.round(bs*10)/10));
-  var avgC=win.reduce(function(x,y){return x+y.C;},0)/win.length;
-  var moonset=skyCross(function(t){return skyMoon(t,lat,lon).alt;},dusk,(dawn-dusk)/3600000,0,false);
-  var moonrise=skyCross(function(t){return skyMoon(t,lat,lon).alt;},dusk,(dawn-dusk)/3600000,0,true);
+  var avgC=win.reduce(function(x,y){return x+y.C;},0)/win.length,hrs=(dawn-dusk)/3600000;
+  var moonset=skyCross(function(t){return skyMoon(t,lat,lon).alt;},dusk,hrs,0,false);
+  var moonrise=skyCross(function(t){return skyMoon(t,lat,lon).alt;},dusk,hrs,0,true);
   var mid=(win[0].t+win[win.length-1].t)/2,core=skyCore(mid,lat,lon);
   var coreSet=core.alt>10?skyCross(function(t){return skyCore(t,lat,lon).alt;},mid,8,10,false):null;
-  var coreRise=core.alt<=10?skyCross(function(t){return skyCore(t,lat,lon).alt;},dusk,(dawn-dusk)/3600000,10,true):null;
-  return{score:score,word:skyWord(score),from:win[0].t,to:win[win.length-1].t+30*60000,dusk:dusk,dawn:dawn,dark:dark,
-    cloud:avgC,lit:skyMoonLit(mid),moonUpWin:win.some(function(p){return p.moonUp;}),moonset:moonset,moonrise:moonrise,
-    core:core,coreSet:coreSet,coreRise:coreRise,pts:pts,B:B,humid:win.some(function(p){return p.rh!=null&&p.rh>90;}),day:dayStr};
+  var coreRise=core.alt<=10?skyCross(function(t){return skyCore(t,lat,lon).alt;},dusk,hrs,10,true):null;
+  return{score:score,word:skyWord(score),from:win[0].t,to:win[win.length-1].t+30*60000,dusk:dusk,dawn:dawn,dark:span.dark,
+    long:hrs>=16,cloud:avgC,lit:skyMoonLit(mid),moonUpWin:win.some(function(p){return p.moonUp;}),moonset:moonset,moonrise:moonrise,
+    core:core,coreSet:coreSet,coreRise:coreRise,pts:pts,B:B,humid:win.some(function(p){return p.rh!=null&&p.rh>90;}),day:skyDayKey(dusk-12*3600000)};
 }
 function skyNights(S,B){
-  var fc=S.home,D=fc.daily,out=[],today=new Date(Date.now()+(fc.utc_offset_seconds||0)*1000).toISOString().slice(0,10);
-  D.time.forEach(function(ds){if(ds<today||out.length>=3)return;var n=skyNight(fc,S.lat,S.lon,ds,B,S.aq);if(n&&n.dawn>Date.now())out.push(n);});
+  var now=Date.now(),spans=skyDarkSpans(S.lat,S.lon,now,76),out=[];
+  spans.forEach(function(sp){if(out.length>=3||sp.dawn<now)return;var n=skyNight(S.home,S.lat,S.lon,{dusk:Math.max(sp.dusk,now),dawn:sp.dawn,dark:sp.dark},B,S.aq);if(n)out.push(n);});
   return out;
+}
+// When it next gets dark enough for stars, if it doesn't in the next few days (summer near the poles)
+function skyDarkReturns(lat,lon){
+  var now=Date.now();
+  for(var d=1;d<200;d++){var t0=now+d*86400000,lo=99;for(var h=0;h<24;h+=0.5){var a=skySun(t0+h*3600000,lat,lon).alt;if(a<lo)lo=a;}if(lo<-12)return t0;}
+  return null;
 }
 // Darker places within 100 km for tonight, if home isn't great: small towns, scored with their own
 // darkness and cloud. Straight-line distances.
@@ -238,7 +244,7 @@ function skyDarkSites(S,night,homeB){
     var res=[];
     c.forEach(function(t,k){
       var f=arr[k];if(!f||!f.hourly)return;
-      var n=skyNight(f,t.lat,t.lon,night.day,t.B,null);if(!n)return;
+      var n=skyNight(f,t.lat,t.lon,{dusk:night.dusk,dawn:night.dawn,dark:night.dark},t.B,null);if(!n)return;
       t.n=n;t.score=n.score;res.push(t);
     });
     res.sort(function(a,b){return(b.score-b.km/80)-(a.score-a.km/80);});
@@ -281,11 +287,20 @@ function skyRender(){
     var B=skyBortle(pl.lat,pl.lon),ev=skyEvents(S),nights=skyNights(S,B.v),h="";
     var bi=Math.round(B.v);
     h+="<div class='sky-sub'>"+skyEsc(pl.label)+" · sky darkness <b>"+skyDarkOf(B.v)+"</b>/9, "+SKY_BORTLE_TXT[bi].split(":")[0].toLowerCase()
-      +" <small>(about Bortle "+(B.set?bi:(Math.round(B.v*10)/10))+(B.set?", your setting":B.src==="atlas"?"; sky brightness "+skyAtlasSqmTxt(pl.lat,pl.lon):", estimated from nearby towns")+")</small>"
+      +" <small>(about Bortle "+(B.set?bi:(Math.round(B.v*10)/10))+(B.set?", your setting":B.src==="atlas"?"; sky brightness "+skyAtlasSqmTxt(pl.lat,pl.lon):B.src==="towns"?", estimated from nearby towns":", a guess: no data here, so set it with Change")+")</small>"
       +" <button class='share-btn sky-chg' onclick='skyDarkEdit()'>Change</button></div><div id='sky-dark-edit'></div>";
     // What's coming up: the next sunset or sunrise, tonight's stars, and the one after
-    var cards=[],n0=nights[0];
-    ev.slice(0,2).forEach(function(e){cards.push({t:e.ms,h:skyGlowCard(e)});});
+    var cards=[],n0=nights[0],fcH=S.home,iT=fcH.daily.time.indexOf(skyDayKey(Date.now())),stT=iT>=0&&fcH.daily.sun_state?fcH.daily.sun_state[iT]:"normal";
+    if(stT==="polarNight"){
+      var tw=sunTwilight(pl.lat,pl.lon,skyMs(fcH,fcH.daily.time[iT]+"T00:00")),back=sunPolarNext(pl.lat,pl.lon,Date.now(),"polarNight");
+      cards.push({t:Date.now()-1,h:"<div class='sky-card'><div class='sky-head'><span class='sky-ic'>🌑</span><div><b>Polar night</b><small>The sun stays below the horizon"+(back?" until about "+new Date(back).toLocaleDateString("en-AU",{day:"numeric",month:"long",timeZone:skyTz()}):"")+"</small></div></div>"
+        +"<ul class='sky-why'><li>"+(tw.from!=null?"Twilight light from "+skyT(tw.from)+" to "+skyT(tw.to)+", brightest about "+skyT(tw.topT)+" (sun "+Math.abs(Math.round(tw.top))+"° below the horizon). The blue light then is lovely for photos.":"Too far into polar night for twilight: dark all day.")+"</li></ul></div>"});
+    }
+    if(!n0){var ret=skyDarkReturns(pl.lat,pl.lon);
+      cards.push({t:Date.now(),h:"<div class='sky-card'><div class='sky-head'><span class='sky-ic'>✨</span><div><b>Too light for stars</b><small>It doesn’t get dark enough here at this time of year</small></div></div>"
+        +"<ul class='sky-why'><li>"+(ret?"Dark enough for stars again from about "+new Date(ret).toLocaleDateString("en-AU",{day:"numeric",month:"long",timeZone:skyTz()})+".":"Not for months.")+"</li></ul></div>"});}
+    var ev2=ev.slice(0,2);if(ev2.length===2&&ev2[0].midnight&&ev2[1].midnight)ev2=ev2.slice(0,1);
+    ev2.forEach(function(e){cards.push({t:e.ms,h:skyGlowCard(e)});});
     if(n0)cards.push({t:n0.dusk,h:skyStarCard(n0,true)});
     cards.sort(function(a,b){return a.t-b.t;});
     h+=cards.map(function(c){return c.h;}).join("");
@@ -309,6 +324,13 @@ function skyRender(){
   }).catch(function(e){body.innerHTML="<div class='sky-msg'>Couldn’t get the sky forecast ("+skyEsc(e.message||"no connection")+"). Try again in a minute.</div>";});
 }
 function skyGlowCard(e){
+  if(e.midnight){
+    var cd=["north","north-east","east","south-east","south","south-west","west","north-west"][Math.round(e.az/45)%8];
+    return"<div class='sky-card'><div class='sky-head'><span class='sky-ic'>🌞</span><div><b>Midnight sun "+skyDayName(e.ms-6*3600000,true)+"</b><small>Lowest at "+skyT(e.ms)+", "+Math.max(0,Math.round(e.alt))+"° up in the "+cd+" · low light about "+skyT(e.best[0])+"–"+skyT(e.best[1])+"</small></div>"+skyBadge(e.score)+"</div>"
+      +"<ul class='sky-why'>"+e.why.map(function(w){return"<li>"+skyEsc(w.replace("to the west","to the "+cd))+"</li>";}).join("")+"</ul>"
+      +"<div class='sky-cols'><div><div class='sky-lbl'>Overhead</div>"+skyBars([["High",e.hi],["Mid",e.mid],["Low",e.lo]])+"</div>"
+      +"<div><div class='sky-lbl'>Towards the sun</div>"+skyBars([["Low",e.hl],["Mid",e.hm]])+"</div></div></div>";
+  }
   var nm=e.rise?"Sunrise":"Sunset",dir=e.rise?"east":"west",when=skyDayName(e.ms,false);
   return"<div class='sky-card'><div class='sky-head'><span class='sky-ic'>"+(e.rise?"🌄":"🌅")+"</span><div><b>"+nm+" "+when+"</b><small>"+skyT(e.ms)+" · best colour about "+skyT(e.best[0])+"–"+skyT(e.best[1])+"</small></div>"+skyBadge(e.score)+"</div>"
     +"<ul class='sky-why'>"+e.why.map(function(w){return"<li>"+skyEsc(w)+"</li>";}).join("")+"</ul>"
@@ -328,8 +350,9 @@ function skyStarCard(n,first){
   if(n.core.alt>10&&n.coreSet)lines.push("Milky Way core up until about "+skyT(n.coreSet));
   else if(n.coreRise)lines.push("Milky Way core rises about "+skyT(n.coreRise));
   if(n.humid)lines.push("Humid: expect dew on lenses and windscreens");
-  if(n.dark===-12)lines.push("It never gets fully dark at this time of year");
-  return"<div class='sky-card'><div class='sky-head'><span class='sky-ic'>✨</span><div><b>Stars "+skyDayName(n.dusk,true)+"</b><small>Dark from "+skyT(n.dusk)+" to "+skyT(n.dawn)+" · best "+skyT(n.from)+"–"+skyT(n.to)+"</small></div>"+skyBadge(n.score)+"</div>"
+  if(n.dark===-12)lines.push("It never gets fully dark at this time of year, so faint objects stay washed out");
+  if(n.long)lines.push("Polar night: dark for "+Math.round((n.dawn-n.dusk)/3600000)+" hours");
+  return"<div class='sky-card'><div class='sky-head'><span class='sky-ic'>✨</span><div><b>Stars "+skyDayName(n.dusk,true)+"</b><small>Dark from "+skyT(n.dusk)+(n.long?"":" to "+skyT(n.dawn))+" · best "+skyT(n.from)+"–"+skyT(n.to)+"</small></div>"+skyBadge(n.score)+"</div>"
     +"<ul class='sky-why'>"+lines.map(function(w){return"<li>"+skyEsc(w)+"</li>";}).join("")+"</ul>"
     +(first?"<div id='sky-sites'></div>":"")+"</div>";
 }
@@ -393,7 +416,7 @@ function skyRefreshPills(){
       window._skyPills=skyPillsHtml(S);window._skyWxExtra=skyWxExtra(S);window._skySunSub=skySunSub(S);
       var el=document.getElementById("sky-pills");if(el)el.innerHTML=window._skyPills;
       var wx=document.getElementById("sky-wx-extra");if(wx)wx.textContent=window._skyWxExtra;
-      var ss=document.getElementById("sky-sun-sub");if(ss&&window._skySunSub)ss.innerHTML=window._skySunSub.h;
+      var ss=document.getElementById("sky-sun-sub");if(ss&&window._skySunSub&&ss.getAttribute("data-k")===window._skySunSub.k)ss.innerHTML=window._skySunSub.h;
     };
     paint();
     skyAuroraTonight(S).then(paint,function(){});

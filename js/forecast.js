@@ -726,7 +726,7 @@ function fc7Scroll(dir){
 function fcTileBody(fc,dateStr,hi,hiCol,hiTime,lo,loCol){
   var d=fc.daily||{},i=d.time?d.time.indexOf(dateStr):-1;
   var g=function(a){return(i>=0&&a&&a[i]!=null)?a[i]:null;};
-  var tx=g(d.temperature_2m_max),tn=g(d.temperature_2m_min),rn=g(d.precipitation_sum),sn=g(d.snowfall_sum),wx=g(d.wind_speed_10m_max);
+  var tx=g(d.temperature_2m_max),tn=g(d.low_after)!=null?g(d.low_after):g(d.temperature_2m_min),rn=g(d.precipitation_sum),sn=g(d.snowfall_sum),wx=g(d.wind_speed_10m_max);
   var t=function(c){return String(Math.round(toDisp(c))).replace("-","\u2212")+"\u00B0";};
   var rain=sn!=null&&sn>=0.5?"\u2744\uFE0F "+sn.toFixed(1)+"cm":rn!=null&&rn>=0.2?"\uD83C\uDF27\uFE0F "+(rn<10?rn.toFixed(1):Math.round(rn))+"mm":"No rain";
   return(tx!=null&&tn!=null?"<div class='fc-temps'><span class='fc-tmax'>"+t(tx)+"</span><span class='fc-tmin'>"+t(tn)+"</span></div>":"")
@@ -1057,7 +1057,7 @@ function show7DaySlot(di){
     var dSnow=fc.daily.snowfall_sum||[];
     var dWindMax=fc.daily.wind_speed_10m_max||[];
     var dTmax=fc.daily.temperature_2m_max||[];
-    var dTmin=fc.daily.temperature_2m_min||[];
+    var dTmin=fc.daily.low_after||fc.daily.temperature_2m_min||[],dTpart=fc.daily.low_after_part||[];
     var tz7=fc.timezone;
     var todayStr7=new Intl.DateTimeFormat("en-CA",{timeZone:tz7,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
     var todayDayIdx7=fc.daily.time?fc.daily.time.indexOf(todayStr7):0;
@@ -1091,7 +1091,8 @@ function show7DaySlot(di){
     }else{
       rainLine="No rain expected";
     }
-    var rangeLine=(tMax!==null&&tMin!==null)?(tMin+unitSym()+" – "+tMax+unitSym()):"";
+    // High, then the low the night after it
+    var rangeLine=(tMax!==null&&tMin!==null)?("High "+tMax+unitSym()+", low that night "+tMin+unitSym()+(dTpart[dOff]?" (so far)":"")):"";
     var dayGust=null,gArr=fc.hourly&&fc.hourly.wind_gusts_10m?fc.hourly.wind_gusts_10m:[];
     for(var gi=0;gi<slots.length;gi++){var gv=gArr[slots[gi].idx];if(gv!=null&&(dayGust===null||gv>dayGust))dayGust=gv;}
     var windLine=windMax!==null?("Peak wind "+windMax+" km/h ("+beaufort(windMax).n+")"+(dayGust!==null&&dayGust>GUST_SHOW?", gusts to "+Math.round(dayGust)+" km/h":"")):"";

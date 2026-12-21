@@ -398,7 +398,7 @@ function getForecast(lat,lon,curVars,onMsg){
   return new Promise(function(resolve,reject){
     var tSlow=setTimeout(function(){onMsg("Fetching weather – but taking longer than usual…");},FC_SLOW_MS);
     var tSwitch=setTimeout(function(){alt();},FC_SWITCH_MS);
-    function ok(d,src){clearTimeout(tSlow);clearTimeout(tSwitch);d._src=src;fcFixSnow(d);if(src==="om"||src==="om-proxy")fcStoreSave(lat,lon,d);resolve(d);}
+    function ok(d,src){clearTimeout(tSlow);clearTimeout(tSwitch);d._src=src;fcFixSnow(d);fcFixSun(d);fcNightLows(d);if(src==="om"||src==="om-proxy")fcStoreSave(lat,lon,d);resolve(d);}
     function alt(){
       if(switched)return;switched=true;clearTimeout(tSlow);clearTimeout(tSwitch);ctl.abort();
       onMsg("Open-Meteo not responding – attempting to fetch from an alternate source…");
@@ -407,7 +407,7 @@ function getForecast(lat,lon,curVars,onMsg){
         return fetchJSONTimeout("/api/met?lat="+lat+"&lon="+lon,FC_ALT_MS).then(function(m){ok(metToOm(m,lat,lon),"met");});
       }).catch(function(){
         var s=fcStoreGet(lat,lon);
-        if(s){resolve(s);return;}
+        if(s){fcFixSun(s);fcNightLows(s);resolve(s);return;}
         var e=new Error("Couldn’t get the weather — Open-Meteo isn’t responding and the backup source failed too. Try again in a few minutes.");
         e.friendly=true;e.first=firstErr;reject(e);
       });
