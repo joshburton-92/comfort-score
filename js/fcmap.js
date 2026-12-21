@@ -1,15 +1,26 @@
 // Comfort Score · fcmap.js — the forecast map: nearby places' highs and lows, or best comfort score, for each day
 // Loaded by index.html (classic script, deferred, in a fixed order). All names are global.
 //
-// Sits in the Forecast card and shows about 100 km around the loaded place. Places with a climate
-// profile come first, spread out by distance and height; where there are few, evenly spaced points
-// fill the gaps. One Open-Meteo request brings every day, so the day buttons don't fetch anything.
+// Sits in the Forecast card and shows about 100 km around the loaded place. Only townships are shown:
+// those with a climate profile, and others from towns.txt (GeoNames and Natural Earth), spread out by
+// distance, height and size. Where there are no towns the map is left empty.
+// One Open-Meteo request brings every day, so the day buttons don't fetch anything.
 // The loaded place uses the forecast already on screen, so it always matches the day tiles.
 // In the card the map stays still, so a thumb scrolls the page past it; Expand allows panning and
-// zooming, and fetches places for whatever is in view.
-var FCMAP_KM=100,FCMAP_MAX=25,FCMAP_MAX_EXP=35,FCMAP_TTL=30*60000;
+// zooming, and fetches towns for whatever is in view.
+var FCMAP_KM=100,FCMAP_MAX=20,FCMAP_MAX_EXP=30,FCMAP_TTL=30*60000;
 var FCMAP_BUDGET=400;            // most places fetched in an hour, to stay well inside Open-Meteo's free limit
-var FCMAP_GAP=44;                // px: below this spacing, named places give way to grid points further out
+var FCMAP_GAP=44;                // px: closer than this, a place is left out until you zoom in
+// Climate profiles that aren't townships: peaks, lakes, capes, homesteads and the like. Add new ones as "Name|State".
+var FCMAP_NOT_TOWNS=["Bluff Knoll|WA","Mount Lofty|SA","Lamington NP (O'Reilly's)|QLD","Maatsuyker Island|TAS","Barrington Tops NP|NSW","Mount Buffalo Chalet|VIC","Cradle Valley|TAS","Mount Bartle Frere|QLD","kunanyi / Mount Wellington|TAS","Mount Ossa|TAS","Kosciuszko (summit zone)|NSW","Macquarie Island|External Territory","Mount Woodroffe|SA","St Mary Peak|SA","Mount Remarkable|SA","Newnes|NSW","Spring Mount|SA","Mount William / duwil|VIC","Mount Bogong|VIC","Mount Bryan (summit)|SA","Tobermorey|NT","Legges Tor|TAS","Frenchmans Cap|TAS","Lake Dobson|TAS","Adels Grove (Lawn Hill)|QLD","Bunya Mountains|QLD","King Davids Peak|TAS","Low Rocky Point|TAS","Hartz Peak|TAS","Mount Read|TAS","Cradle Mountain|TAS","Cape Grim|TAS","Mount McKinlay|SA","Mungerannie|SA","Cameron Corner|SA","Emu Junction|SA","Purni Bore (Simpson Desert)|SA","Paney Homestead|SA","Lake Frome|SA","Lake Eyre North|SA","Mount Crawford|SA","Poeppel Corner|SA","Nonning|SA","Lake Mountain|VIC","Campbell Island|Subantarctic","Auckland Island|Subantarctic","Cape Palliser|Wellington","Mont Humboldt|New Caledonia","New Britain Island|Papua New Guinea – Bougainville","Mount Tabwemasana|Vanuatu","Banzaburo-dake (summit)|Japan","Heiss Island|North-Western","Kotelny Island|Far-Eastern","Sredniy Island|Siberian","Isla la Blanquilla|Venezuela","Isla la Tortuga|Venezuela","Gough Island|Tristan da Cunha (UK)","Big Bend NP (Panther Junction)|Texas","Mount Washington|New Hampshire","Caniapiscau|Quebec","Reliance|Northwest Territories","St Matthew Island|Alaska","Attu|Alaska"];
+// The towns: one per line as name, latitude and longitude × 200, and size from 0 to 9
+var _fmTowns=null,_fmTownsP=null;
+function fcMapTowns(){
+  if(_fmTownsP)return _fmTownsP;
+  return _fmTownsP=fetch("towns.txt?v=1").then(function(r){if(!r.ok)throw new Error(r.status);return r.text();}).then(function(t){
+    _fmTowns=t.split("\n").map(function(l){var a=l.split("\t");return{name:a[0],lat:a[1]/200,lon:a[2]/200,size:+a[3]};});
+  }).catch(function(){_fmTowns=[];setTimeout(function(){_fmTownsP=null;},60000);});   // carry on with the profile places alone
+}
 var _fm={map:null,home:null,day:0,mode:"temp",sel:null,exp:false,seen:false,pts:{},picks:[],viewKey:"",layer:null,
   busy:0,err:false,spent:0,spentAt:0,timer:null,anchor:null};
 try{if(localStorage.getItem("fcmap_mode")==="comfort")_fm.mode="comfort";}catch(e){}
@@ -86,10 +97,8 @@ function fcMapPick(){
   var cached=function(p){var c=_fm.pts[p.key];return!!(c&&c.fc);};
   function cand(p){
     var q=px(p.lat,p.lon);if(q.x<4||q.y<4||q.x>W-4||q.y>H-4)return null;
-    // Bigger towns (Australian list in sky.js) and places already fetched get a head start
-    var bonus=cached(p)?20:0;
-    if(p.name&&typeof SKY_TOWNS!=="undefined")SKY_TOWNS.forEach(function(t){
-      if(t[3]>30000&&Math.abs(t[1]-p.lat)<0.06&&Math.abs(t[2]-p.lon)<0.07)bonus=Math.max(bonus,(Math.log(t[3])/Math.LN10-4)*30);});
+    // Bigger towns, places with a climate profile, and places already fetched get a head start
+    var bonus=(p.size||0)*10+(p.prof?12:0)+(cached(p)?20:0);
     return{p:p,q:q,bonus:bonus,d:Infinity};
   }
   // Take the candidate furthest from everything shown so far, over and over. Height counts as
@@ -107,26 +116,21 @@ function fcMapPick(){
       list.forEach(function(x){if(first)x.d=Infinity;measure(x,c.p);});
     }
   }
-  var named=[];
+  // Everything in view, once each: a town that also has a climate profile uses the profile's name and height
+  var B=m.getBounds().pad(0.05),list=[],prof=[];
+  function inView(lat,lon){var x=near(lon);return lat>B.getSouth()&&lat<B.getNorth()&&x>B.getWest()&&x<B.getEast();}
   if(typeof CLIM_CACHE!=="undefined")CLIM_CACHE.forEach(function(e){
-    if(e.lat==null||e.lon==null||haversineKm(h.lat,h.lon,e.lat,e.lon)<3)return;
-    named.push(cand({name:e.name,ter:e.ter,lat:e.lat,lon:e.lon,elev:e.elev,key:fcMapKey(e.lat,e.lon)}));
+    if(e.lat==null||e.lon==null||!inView(e.lat,e.lon)||haversineKm(h.lat,h.lon,e.lat,e.lon)<3)return;
+    if(FCMAP_NOT_TOWNS.indexOf(e.name+"|"+(e.ter||""))>=0||/\bsummit\b/i.test(e.name))return;
+    prof.push({name:e.name,ter:e.ter,lat:e.lat,lon:e.lon,elev:e.elev,prof:true,size:0,key:fcMapKey(e.lat,e.lon)});
   });
-  spread(named,FCMAP_GAP);
-  // Fill the gaps with points on a fixed grid, so panning back over an area reuses them
-  if(out.length<max){
-    var B=m.getBounds(),dLat=(B.getNorth()-B.getSouth())/H*56,step=[0.05,0.1,0.15,0.2,0.3,0.4,0.5,0.75,1,1.5,2,3,5].filter(function(x){return x>=dLat;})[0]||10;
-    var ls=step*1.25/Math.max(0.15,Math.cos(Math.round(cen.lat/5)*5*Math.PI/180)),grid=[];
-    ls=Math.round(ls*100)/100;
-    for(var r=Math.ceil(Math.max(-85,B.getSouth())/step);r*step<=Math.min(85,B.getNorth());r++)
-      for(var k=Math.floor(B.getWest()/ls);k*ls<=B.getEast();k++){
-        var la=+(r*step).toFixed(3),lo=k*ls+(r%2?ls/2:0);lo=+(((lo+540)%360+360)%360-180).toFixed(3);
-        var key=fcMapKey(la,lo),old=_fm.pts[key];
-        if(old&&old.sea)continue;
-        grid.push(cand({name:"",lat:la,lon:lo,elev:null,key:key}));
-      }
-    spread(grid,58);
-  }
+  (_fmTowns||[]).forEach(function(t){
+    if(!inView(t.lat,t.lon)||haversineKm(h.lat,h.lon,t.lat,t.lon)<3)return;
+    var dup=null;prof.forEach(function(p){if(haversineKm(p.lat,p.lon,t.lat,t.lon)<4)dup=p;});
+    if(dup){dup.size=Math.max(dup.size,t.size);return;}
+    list.push({name:t.name,lat:t.lat,lon:t.lon,elev:null,size:t.size,key:fcMapKey(t.lat,t.lon)});
+  });
+  spread(prof.concat(list).map(cand),FCMAP_GAP);
   return out;
 }
 
@@ -144,8 +148,7 @@ function fcMapGet(list,withElev){
       if(d.length!==list.length||!d[0].hourly)throw new Error("bad");
       d.forEach(function(f,i){
         fcNightLows(f);
-        // Unnamed points at sea level exactly are over water, where nobody is
-        _fm.pts[list[i].key]={at:Date.now(),fc:f,elev:list[i].elev!=null?list[i].elev:f.elevation,sea:!list[i].name&&f.elevation===0};
+        _fm.pts[list[i].key]={at:Date.now(),fc:f,elev:list[i].elev!=null?list[i].elev:f.elevation};
       });
     });
 }
@@ -170,12 +173,6 @@ function fcMapRetry(){_fm.err=false;fcMapLoadPicks();fcMapPaint();}
 // ── Drawing ──────────────────────────────────────────────────────────────────
 function fcMapEsc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return"&#"+c.charCodeAt(0)+";";});}
 function fcMapFc(p){return p.home?window._FC:(_fm.pts[p.key]||{}).fc;}
-// "28 km north-east of Paracombe", for a point with no name of its own
-function fcMapWhere(p){
-  var h=_fm.home,R=Math.PI/180,dl=(p.lon-h.lon)*R,a=p.lat*R,b=h.lat*R;
-  var br=(Math.atan2(Math.sin(dl)*Math.cos(a),Math.cos(b)*Math.sin(a)-Math.sin(b)*Math.cos(a)*Math.cos(dl))/R+360)%360;
-  return Math.round(haversineKm(h.lat,h.lon,p.lat,p.lon))+" km "+["north","north-east","east","south-east","south","south-west","west","north-west"][Math.round(br/45)%8]+" of "+h.name.split(",")[0];
-}
 function fcMapControls(){
   var keys=window._7dayKeys||[],el=document.getElementById("fm-days");if(!el)return;
   if(_fm.day>=keys.length)_fm.day=0;
@@ -195,10 +192,10 @@ function fcMapPaint(){
   var fo=document.activeElement&&document.activeElement.querySelector?document.activeElement.querySelector(".fm-lab[data-k]"):null,fk=fo&&fo.getAttribute("data-k");
   _fm.layer.clearLayers();
   _fm.picks.forEach(function(p){
-    var c=_fm.pts[p.key]||{};if(c.sea)return;
+    var c=_fm.pts[p.key]||{};
     if(p.elev==null&&c.elev!=null)p.elev=c.elev;
     var v=fcMapDay(fcMapFc(p),day,_fm.day===0);if(!v||v.hi==null)return;
-    var css,txt,say=(p.name||fcMapWhere(p))+": ";
+    var css,txt,say=p.name+": ";
     if(_fm.mode==="comfort"){
       if(v.best==null)return;
       css=fcMapStyle(SBANDS[bandForScore(v.best)].col.match(/[\d.]+/g).slice(0,3).map(Number));txt="<b>"+v.best+"</b>";say+="best score "+v.best;
@@ -212,7 +209,7 @@ function fcMapPaint(){
   fcMapInfo(day);
   var msg=document.getElementById("fm-msg"),n=_fm.picks.filter(function(p){return !p.home&&fcMapFc(p);}).length;
   msg.innerHTML=_fm.err?"Couldn\u2019t load nearby places. <button onclick='fcMapRetry()'>Try again</button>"
-    :_fm.busy&&!n?"Loading nearby places\u2026"
+    :(!_fmTowns&&_fm.seen)||(_fm.busy&&!n)?"Loading nearby places\u2026"
     :_fm.exp&&!_fm.busy&&_fm.spent>=FCMAP_BUDGET&&n<_fm.picks.length-2?"That\u2019s the most the map can load for now. Try more in an hour.":"";
   msg.style.display=msg.innerHTML?"block":"none";
 }
@@ -223,7 +220,7 @@ function fcMapInfo(day){
   if(!p)p={home:true,key:"home",name:_fm.home.name,elev:_fm.home.elev};
   var v=fcMapDay(fcMapFc(p),day,_fm.day===0);if(!v){el.innerHTML="";return;}
   var el2=p.elev!=null?" \u00B7 "+Math.round(p.elev)+" m":"";
-  el.innerHTML="<div class='fm-i-t'><div class='fm-i-n'>"+fcMapEsc(p.name?p.name+(p.ter?", "+p.ter:""):fcMapWhere(p))+"<small>"+el2+"</small></div>"
+  el.innerHTML="<div class='fm-i-t'><div class='fm-i-n'>"+fcMapEsc(p.name+(p.ter?", "+p.ter:""))+"<small>"+el2+"</small></div>"
     +"<div class='fm-i-v'>High "+fcMapT(v.hi)+", low that night "+fcMapT(v.lo)+"</div>"
     +(v.best!=null?"<div class='fm-i-v'>Best score <b style='color:"+SBANDS[bandForScore(v.best)].col.replace("0.92","1")+"'>"+v.best+"</b> at "+v.at+"</div>":"")+"</div>"
     +(p.home?"<div class='fm-i-h'>Tap a place for details</div>":"<button class='fm-load' onclick='fcMapLoad()'>Load this place</button>");
@@ -233,11 +230,7 @@ function fcMapSetMode(m){_fm.mode=m;try{localStorage.setItem("fcmap_mode",m);}ca
 function fcMapLoad(){
   var p=null;_fm.picks.forEach(function(x){if(x.key===_fm.sel)p=x;});if(!p||p.home)return;
   fcMapExpand(false);
-  var go=function(name){fetchWeatherWithCb(p.lat,p.lon,name,null,p.name&&p.elev!=null?p.elev:undefined);pageScrollTo(0,true);};
-  if(p.name){go(p.name+(p.ter?", "+p.ter:""));return;}
-  // Look up what an unnamed point is called; if that's slow or fails, say where it is instead
-  var done=false,fin=function(n){if(done)return;done=true;go(n||fcMapWhere(p));};
-  setTimeout(fin,4000);revGeo(p.lat,p.lon).then(fin,function(){fin();});
+  fetchWeatherWithCb(p.lat,p.lon,p.name+(p.ter?", "+p.ter:""),null,p.prof&&p.elev!=null?p.elev:undefined);pageScrollTo(0,true);
 }
 
 // ── Setting up and keeping in step ───────────────────────────────────────────
@@ -273,6 +266,7 @@ function fcMapDraw(){
   }
   var c=_fm.map.getCenter(),S=_fm.map.getSize();
   var vk=[c.lat.toFixed(4),c.lng.toFixed(4),_fm.map.getZoom(),S.x,S.y,_fm.exp,useFahrenheit,typeof CLIM_CACHE!=="undefined"].join();
+  if(!_fmTowns){fcMapTowns().then(fcMapDraw);fcMapPaint();return;}   // the town list loads the first time the map is nearly on screen
   if(vk!==_fm.viewKey){_fm.viewKey=vk;_fm.picks=fcMapPick();}
   fcMapLoadPicks();
   fcMapPaint();
