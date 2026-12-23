@@ -360,6 +360,7 @@ function hwToday(fc,clim){
 var CW_K=0.49;        // coldwave threshold sits this far below the coldest-month baseline, in Ranges
 var CW_C=0.50;        // ECF85 ~ CW_C * Range^2
 var CW_DROP=0.5;      // daytime-maximum drop on an extreme cold day
+var CW_DAY=0.5;       // smallest Range allowed, as a share of the winter day-side spread (see cwClimatology)
 var CW_SEASON=2;      // months either side of the climatological coldest month
 // Mild-temperature cut-off. A spell whose three-day mean (day and night) is CW_WARM °C or
 // more is still unusually cool for the place, but not cold: 4/10 and above shows as a
@@ -380,6 +381,15 @@ function cwClimatology(entry){
   var Range=Tcold-(cm.T+cm.tminMin-CW_DROP*sp)/2;
   if(!(Range>0.5))return null;
   var pk=1;for(i=0;i<12;i++)if(m[i]===cm){pk=i+1;break;}
+  // Range comes from how far the coldest nights fall below the average low. Where that gap is very
+  // narrow Range is too small, and since severity divides by its square, ordinary cold rates 10/10.
+  // So it can't be less than half the usual gap between the average high and the warmest day, over the
+  // coldest month and the ones either side. Checked against the full Excess Cold Factor on 2001-2020
+  // daily history (ERA5): Tokyo, Niigata and Marree then match it closely, and places with a normal
+  // gap don't change.
+  var ds=0,dn=0;
+  for(i=-1;i<=1;i++){x=m[(pk-1+i+12)%12];if(x.tmaxMax!=null){ds+=x.tmaxMax-x.T;dn++;}}
+  if(dn)Range=Math.max(Range,CW_DAY*ds/dn);
   return{Tcold:Tcold,Range:Range,thresh:Tcold-CW_K*Range,peak:pk};
 }
 function cwInfo(s,e){
