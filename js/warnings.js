@@ -192,14 +192,23 @@ function warnText(t){
   if(/^ID[A-Z]\d{5}\s*$/.test(L[0]))L.shift();
   if(/^Australian Government Bureau of Meteorology\s*$/.test(L[0]))L.shift();
   var end=function(){if(p)out.push("<p"+(p.b?" class='wn-b'":p.h?" class='wn-hd'":"")+">"+warnLink(warnEsc(p.t))+"</p>");p=null;if(tb)out.push("<pre>"+warnEsc(tb.join("\n"))+"</pre>");tb=null;};
+  // A table has three or more columns. "Snowy River        (Minor flood warning…)" is a name with a note, not a table.
+  var gaps=function(l){return((l||"").trim().match(/ {3,}/g)||[]).length;},tab=function(i){return gaps(L[i])>1||gaps(L[i])===1&&(gaps(L[i-1])>1||gaps(L[i+1])>1);};
   L.forEach(function(l,i){
     var s=l.trim();
     if(!s){end();return;}
-    if(/\S {3,}\S/.test(s)&&!/^[*•-]\s/.test(s)){if(!tb)end();(tb=tb||[]).push(l.replace(/\s+$/,""));return;}
+    if(tab(i)&&!/^[*•-]\s/.test(s)){if(!tb)end();(tb=tb||[]).push(l.replace(/\s+$/,""));return;}
     if(tb)end();
-    var bul=/^[*•-]\s+/.test(s),prev=(L[i-1]||"").trim();
-    if(p&&!bul&&prev.length>=55&&!/[:]$/.test(prev)&&!(prev===prev.toUpperCase()&&/[A-Z]{4}/.test(prev)))p.t+=" "+s;
-    else{end();p={t:s.replace(/^[*•-]\s+/,""),b:bul,h:s===s.toUpperCase()&&/[A-Z]{4}/.test(s)||/^[^.]{3,60}:$/.test(s)};}
+    var bul=/^[*•-]\s+/.test(s),note=gaps(l)===1,prev=(L[i-1]||"").trim(),open=!!p&&p.t.split("(").length>p.t.split(")").length;
+    s=s.replace(/ {2,}/g," ");
+    // Carry on the line before if it was a full one, left a bracket open, or leads into a web address
+    var full=prev.length>=55&&!(p&&p.note)&&!/[:]$/.test(prev)&&!(prev===prev.toUpperCase()&&/[A-Z]{4}/.test(prev)),web=/^(https?:|www\.)/i.test(s)&&!/[.:;]$/.test(prev);
+    if(p&&!bul&&!note&&(full||open||web))p.t+=" "+s;
+    else{
+      end();
+      var item=!bul&&/^ {2,}\S/.test(l)&&s.length<=90&&(note||!/[.:]$/.test(s))&&s!==s.toUpperCase();      // an indented list, such as the catchments
+      p={t:s.replace(/^[*•-]\s+/,""),b:bul||item,note:note,h:s===s.toUpperCase()&&/[A-Z]{4}/.test(s)||/^[^.]{3,60}:$/.test(s)};
+    }
   });
   end();return out.join("");
 }
