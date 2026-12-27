@@ -127,6 +127,7 @@ function showAQIPop(slotIdx){
 }
 
 // ── Fire Danger (FFDI) ─────────────────────────────────────────────────────
+// Used outside Australia. In Australia, fire.js shows the official ratings and its own estimate.
 function calcDroughtFactor(dailyRain,dailyTmax,dailyRhMin){
   // Evaporation-weighted rainfall sum over past 20 days
   // Rain suppresses fire risk less in hot/dry conditions (faster decay)
@@ -1244,8 +1245,10 @@ function renderScore(areaId,gaugeId,r,temp,effDP,wind,wxCode,rain){
       var aqiIdxArg=(aqiNowIdx!==null?aqiNowIdx:"null");
       annHtml+="<span class='ann "+aqClass+"' onclick='document.getElementById(\"pop-ttl\").textContent=\"\";document.getElementById(\"pop-body\").innerHTML=\"\";showAQIPop("+aqiIdxArg+")'>"+aqLabel+"</span>";
     }
-    // Fire danger pill
-    var fd=getFireDangerForFC(window._FC);
+    // Fire danger pill: official ratings in Australia (fire.js), the McArthur index elsewhere
+    var au=fireIsAU(window._FC),fp=au?firePill(window._FC):null;
+    if(fp){if(fp.alert)alertHtml+=fp.html;else annHtml+=fp.html;}
+    var fd=au?null:getFireDangerForFC(window._FC);
     if(fd){
       var curFI=fd.currentFFDI!==null?ffdiInfo(fd.currentFFDI):null;
       var maxFI=ffdiInfo(fd.todayMaxFFDI);

@@ -66,6 +66,13 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
 <link rel="stylesheet" href="app.css?v=18"/>
 <!-- Forecast map (js/fcmap.js). Kept here, after app.css, so the theme setting switches its dark block too -->
 <style>
+/* Fire danger pop-up: the estimate and what's around home */
+.fire-est{margin-top:11px;padding:10px 12px;border-radius:12px;background:var(--range-bg);font-weight:600}
+.fire-est-h{font-size:15px;font-weight:800;margin-bottom:3px}.fire-est small{font-size:11px;font-weight:700;color:var(--text-muted)}
+.fire-q{font-weight:800;margin:11px 0 5px}
+.fire-ch{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:5px}
+.fire-ch button{font:inherit;font-size:12.5px;font-weight:700;min-height:38px;padding:0 12px;border-radius:11px;border:1px solid rgba(35,128,174,.5);background:transparent;color:var(--text);cursor:pointer}
+.fire-ch button.on{background:#2380ae;border-color:#2380ae;color:#fff}
 /* Indoors: "Right now" switches and the panel under them */
 .ind-sws{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px;margin:6px 0 10px}
 .ind-sw{display:flex;align-items:center;gap:9px;min-height:52px;padding:7px 11px;border-radius:14px;border:1px solid var(--card-inner-border);background:var(--card-inner);color:var(--text);font:inherit;text-align:left;cursor:pointer}
@@ -688,11 +695,12 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
   </div>
 </div>
 
-<script src="js/core.js?v=12" defer></script>
+<script src="js/core.js?v=13" defer></script>
 <script src="js/sync.js?v=5" defer></script>
-<script src="js/hazards.js?v=7" defer></script>
-<script src="js/app.js?v=10" defer></script>
-<script src="js/forecast.js?v=6" defer></script>
+<script src="js/hazards.js?v=8" defer></script>
+<script src="js/fire.js?v=1" defer></script>
+<script src="js/app.js?v=11" defer></script>
+<script src="js/forecast.js?v=7" defer></script>
 <script src="js/climate.js?v=8" defer></script>
 <script src="js/indoors.js?v=15" defer></script>
 <script src="js/sky.js?v=4" defer></script>

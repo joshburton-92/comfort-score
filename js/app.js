@@ -817,6 +817,8 @@ function toggleDefaultLoc(){
   } else {
     current=JSON.stringify({type:"location",lat:window._currentLat,lon:window._currentLon,label:window._currentLabel});
   }
+  // What's around home (fire.js) is kept with it, and isn't part of whether it's the same place
+  try{var ex=JSON.parse(existing||"null"),fire=ex&&ex.fire;if(fire){delete ex.fire;if(JSON.stringify(ex)===current)existing=current;}}catch(e){}
   if(existing===current){
     localStorage.removeItem("default_loc");
     updateHomeBtn();
