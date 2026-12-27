@@ -633,6 +633,8 @@ function indPlan(room,fc,aq){
     Rc=indStep(m,Rc,Fc,eqm,Gc,kr,1);Fc+=(eqm-Fc)*relax;Gc*=fade;
     if(asleep&&s>nightEnd){
       night=planNight(s,R);nightEnd=night.end;
+      // Never swap a running aircon for air that's warmer than the room
+      if(night.mode==="window"&&prevAct==="cool"&&out>R-0.5)night.mode="closed";
       var ref=aim||(room.day&&room.day.hi?room.day:IND_WHO);   // a living area nobody needs until morning is still worth airing
       if(s===0&&room.win&&night.mode==="closed"&&out<=R-1.5&&(R>ref.hi+0.3||hotDay(i,ref))&&!indWinOk(fc,aq,i,true,airOut(i,out,R,ref))){
         settle=2;nightEnd=-1;asleep=false;}
@@ -648,7 +650,13 @@ function indPlan(room,fc,aq){
       var flush=out<=R-1.5&&W>=aim.lo+1.5&&hotDay(i,aim);
       // Once the windows are open they stay open through a lull, unless shutting is clearly better
       var keepOpen=prevAct==="window"&&cost(W)<=cost(C)+0.4;
-      if(cost(W)<cost(C)-0.05||flush||(keepOpen&&!why)){if(why)note=why;else act="window";}
+      // An open window only helps when it's cooler outside, or when the room is too cold and it's warmer out.
+      // (A shut room in the sun can warm up faster than one with a window open to hotter air, but that's a
+      // reason to shut the blinds or run the aircon, not to open up.)
+      var airs=out<=R-(prevAct==="window"?-0.3:0.5)||(out>R&&R<aim.lo&&W<=aim.hi);
+      // With the aircon running, outside has to be cool enough to take over from it
+      if(prevAct==="cool"&&R>aim.lo)airs=out<=R-1&&(out+m.c<=aim.hi||flush&&W<=aim.hi+0.3);
+      if(airs&&(cost(W)<cost(C)-0.05||flush||(keepOpen&&!why))){if(why)note=why;else act="window";}
     }
     var Rn=act==="window"?W:C;
     if(night&&night.mode==="window"){hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:true,

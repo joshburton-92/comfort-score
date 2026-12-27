@@ -126,8 +126,8 @@ function showAQIPop(slotIdx){
   document.getElementById("pop-ov").classList.add("open");
 }
 
-// ── Fire Danger (FFDI) ─────────────────────────────────────────────────────
-// Used outside Australia. In Australia, fire.js shows the official ratings and its own estimate.
+// ── Fire danger helpers ────────────────────────────────────────────────────
+// Drought factor and rating bands for the Australian estimate. The rest is in fire.js.
 function calcDroughtFactor(dailyRain,dailyTmax,dailyRhMin){
   // Evaporation-weighted rainfall sum over past 20 days
   // Rain suppresses fire risk less in hot/dry conditions (faster decay)
@@ -175,76 +175,13 @@ function getDailyTmaxRhMin(fc,dateKeys){
   }
   return{tmax:tmax,rhmin:rhmin};
 }
-function calcFFDI(temp,rh,wind,df){
-  // McArthur Forest Fire Danger Index
-  rh=Math.max(1,Math.min(100,rh));
-  df=Math.max(1,Math.min(10,df));
-  wind=Math.max(0,wind);
-  return Math.round(2*Math.exp(-0.45+0.987*Math.log(df)-0.0345*rh+0.0338*temp+0.0234*wind));
-}
+// col: the official colour, for tints and borders. tx: a shade of it that can be read as text (index.html)
 function ffdiInfo(ffdi){
   if(ffdi<12)return null; // None, not shown
-  if(ffdi<24)return{label:"Moderate",col:"#64BF30",emoji:"🔥"};
-  if(ffdi<50)return{label:"High",col:"#FFDD39",emoji:"🔥"};
-  if(ffdi<100)return{label:"Extreme",col:"#F78100",emoji:"🔥"};
-  return{label:"Catastrophic",col:"#AD0A08",emoji:"🔥"};
-}
-function getFireDangerForFC(fc){
-  // Returns {currentFFDI, todayMaxFFDI, df} or null if data unavailable
-  if(!fc||!fc.hourly||!fc.hourly.relative_humidity_2m)return null;
-  var dailyRain=fc.daily&&fc.daily.precipitation_sum?fc.daily.precipitation_sum:[];
-  var dailyDates=fc.daily&&fc.daily.time?fc.daily.time:[];
-    // Drought factor needs the 20 days immediately BEFORE today. Locate today by
-  // date rather than assuming a fixed past_days offset, so changing past_days
-  // (the heatwave index needs 32) can't silently shift this window.
-  var fdToday=new Intl.DateTimeFormat("en-CA",{timeZone:fc.timezone,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-  var fdIdx=dailyDates.indexOf(fdToday);
-  if(fdIdx<0)fdIdx=Math.min(20,dailyDates.length);
-  var fdFrom=Math.max(0,fdIdx-20);
-  var pastRain=dailyRain.slice(fdFrom,fdIdx);
-  var pastDates=dailyDates.slice(fdFrom,fdIdx);
-  var evap=getDailyTmaxRhMin(fc,pastDates);
-  var df=calcDroughtFactor(pastRain,evap.tmax,evap.rhmin);
-  var times=fc.hourly.time,rhs=fc.hourly.relative_humidity_2m,temps=fc.hourly.temperature_2m,winds=fc.hourly.wind_speed_10m;
-  var tz=fc.timezone,tzOff=getTZOffsetMin(tz),nowEpoch=Date.now();
-  // Today's date string in location timezone
-  var todayStr=new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-  var todayMaxFFDI=0;
-  for(var i=0;i<times.length;i++){
-    if(times[i].slice(0,10)!==todayStr)continue;
-    var ffdi=calcFFDI(temps[i],rhs[i],winds[i],df);
-    if(ffdi>todayMaxFFDI)todayMaxFFDI=ffdi;
-  }
-  // Current FFDI from _LW
-  var currentFFDI=null;
-  if(window._LW){
-    var rh=window._LW.rh!=null?window._LW.rh:50;
-    currentFFDI=calcFFDI(window._LW.temp,rh,window._LW.wind,df);
-  }
-  return{currentFFDI:currentFFDI,todayMaxFFDI:todayMaxFFDI,df:Math.round(df*10)/10};
-}
-function getMaxFFDIForDay(fc,dateStr){
-  if(!fc||!fc.hourly||!fc.hourly.relative_humidity_2m)return null;
-  var dailyRain=fc.daily&&fc.daily.precipitation_sum?fc.daily.precipitation_sum:[];
-  var dailyDates=fc.daily&&fc.daily.time?fc.daily.time:[];
-  // Drought factor uses the 20 days immediately BEFORE dateStr, located by date
-  // (calcDroughtFactor only reads 20 entries, so a fixed slice(0,20) went stale
-  // once past_days=32 was added)
-  var tIdx=dailyDates.indexOf(dateStr);
-  if(tIdx<0)tIdx=dailyDates.length;
-  var dFrom=Math.max(0,tIdx-20);
-  var datesUpToDate=dailyDates.slice(dFrom,tIdx);
-  var rainUpToDate=dailyRain.slice(dFrom,tIdx);
-  var evap=getDailyTmaxRhMin(fc,datesUpToDate);
-  var df=calcDroughtFactor(rainUpToDate,evap.tmax,evap.rhmin);
-  var times=fc.hourly.time,rhs=fc.hourly.relative_humidity_2m,temps=fc.hourly.temperature_2m,winds=fc.hourly.wind_speed_10m;
-  var maxFFDI=0;
-  for(var i=0;i<times.length;i++){
-    if(times[i].slice(0,10)!==dateStr)continue;
-    var ffdi=calcFFDI(temps[i],rhs[i],winds[i],df);
-    if(ffdi>maxFFDI)maxFFDI=ffdi;
-  }
-  return maxFFDI;
+  if(ffdi<24)return{label:"Moderate",col:"#64BF30",tx:"var(--fd-mod)",emoji:"🔥"};
+  if(ffdi<50)return{label:"High",col:"#FFDD39",tx:"var(--fd-high)",emoji:"🔥"};
+  if(ffdi<100)return{label:"Extreme",col:"#F78100",tx:"var(--fd-ext)",emoji:"🔥"};
+  return{label:"Catastrophic",col:"#AD0A08",tx:"var(--fd-cat)",emoji:"🔥"};
 }
 // ── Heatwave index ─────────────────────────────────────────────────────────
 // Structure follows the Bureau's Excess Heat Factor (Nairn & Fawcett), but the
@@ -654,27 +591,6 @@ function showHeatwavePop(dateStr,backDi){
   document.getElementById("pop-body").innerHTML=body;
   document.getElementById("pop-ov").classList.add("open");
 }
-function showFireDangerPop(ffdi,todayMax,df,backDi){
-  var cur=ffdi!==null&&ffdi!==undefined?ffdiInfo(ffdi):null,pk=todayMax?ffdiInfo(todayMax):null;
-  var main=pk||cur;
-  var key={Moderate:"Plan and prepare.",High:"Be ready to act.",Extreme:"Take action now to protect your life and property.",Catastrophic:"For your survival, leave bush fire risk areas."};
-  var sub=[];
-  if(cur)sub.push("Now: "+cur.label+" ("+ffdi+")");
-  if(pk&&(!cur||todayMax>ffdi))sub.push((backDi!==undefined&&backDi!==null?"Peak":"Today’s peak")+": "+pk.label+" ("+todayMax+")");
-  sub.push("drought factor "+df+"/10");
-  hazardPop({
-    title:"Fire danger",
-    col:main?main.col:"#64BF30",
-    headline:"🔥 "+(main?main.label:"Low")+" fire danger",
-    sub:sub.join(" · "),
-    lead:main?key[main.label]:"No significant fire danger.",
-    advice:main&&main.label!=="Moderate"
-      ?"Know your bushfire plan and your triggers to leave. Keep up with warnings and check whether a total fire ban is in place — that usually means no fires in the open, and limits on welding, grinding and similar work outdoors."
-      :"Most fires can be controlled at this level, but stay aware of conditions and check for local restrictions before lighting fires or using machinery outdoors.",
-    foot:"Estimated with the McArthur Forest Fire Danger Index from temperature, humidity, wind and a drought factor approximated from recent rainfall, then mapped to the Australian Fire Danger Rating System bands. The official rating also accounts for vegetation and fuel type, which this app can’t see, so it may differ. Always check your local fire authority for official ratings and total fire bans.",
-    backDi:backDi});
-}
-
 // ── Dangerous cold (wind chill) ────────────────────────────────────────────
 // North American wind chill index (Environment Canada / US NWS). Applies at or below 0°C;
 // below 5 km/h uses Environment Canada's light-wind version. Tiers follow Environment
@@ -1081,7 +997,7 @@ function hazardPop(o){
   var back=(o.backDi!==undefined&&o.backDi!==null)?"<div style='margin-top:12px;padding-top:10px;border-top:1px solid var(--divider);text-align:center;font-size:12px;font-weight:700;color:var(--text-muted);cursor:pointer' onclick='"+(o.backDi==="h"?"hourBack()":"show7DaySlot("+o.backDi+")")+"'>← Back</div>":"";
   var body="<div class='washing-reason'>"
     +"<div style='padding:8px 10px;border-radius:8px;background:"+hzRgba(o.col,0.14)+";border:1px solid "+hzRgba(o.col,0.45)+"'>"
-    +"<div style='font-size:15px;font-weight:800;color:"+o.col+";line-height:1.3'>"+o.headline+"</div>"
+    +"<div style='font-size:15px;font-weight:800;color:"+(o.tx||o.col)+";line-height:1.3'>"+o.headline+"</div>"
     +(o.sub?"<div style='font-size:12px;font-weight:700;color:var(--text-muted);margin-top:2px'>"+o.sub+"</div>":"")
     +"</div>"
     +"<div style='font-size:14px;font-weight:800;color:var(--text);line-height:1.5;margin-top:10px'>"+o.lead+"</div>"
@@ -1245,21 +1161,9 @@ function renderScore(areaId,gaugeId,r,temp,effDP,wind,wxCode,rain){
       var aqiIdxArg=(aqiNowIdx!==null?aqiNowIdx:"null");
       annHtml+="<span class='ann "+aqClass+"' onclick='document.getElementById(\"pop-ttl\").textContent=\"\";document.getElementById(\"pop-body\").innerHTML=\"\";showAQIPop("+aqiIdxArg+")'>"+aqLabel+"</span>";
     }
-    // Fire danger pill: official ratings in Australia (fire.js), the McArthur index elsewhere
-    var au=fireIsAU(window._FC),fp=au?firePill(window._FC):null;
+    // Fire danger pill (fire.js)
+    var fp=firePill(window._FC);
     if(fp){if(fp.alert)alertHtml+=fp.html;else annHtml+=fp.html;}
-    var fd=au?null:getFireDangerForFC(window._FC);
-    if(fd){
-      var curFI=fd.currentFFDI!==null?ffdiInfo(fd.currentFFDI):null;
-      var maxFI=ffdiInfo(fd.todayMaxFFDI);
-      if(curFI||maxFI){
-        var showFI=curFI||maxFI;
-        var fireAlert=Math.max(fd.todayMaxFFDI||0,fd.currentFFDI||0)>=24;
-        var fireLabel="🔥 "+(fireAlert?"Fire danger: ":"")+showFI.label+(maxFI&&curFI&&fd.todayMaxFFDI>fd.currentFFDI?" · peak: "+maxFI.label:"");
-        if(fireAlert)alertHtml+="<span class='ann ann-fire' style='color:"+showFI.col+";border-color:"+showFI.col.replace("1)","0.4)")+"' onclick='document.getElementById(\"pop-ttl\").textContent=\"\";document.getElementById(\"pop-body\").innerHTML=\"\";showFireDangerPop("+(fd.currentFFDI!==null?fd.currentFFDI:"null")+","+fd.todayMaxFFDI+","+fd.df+")'>"+fireLabel+"</span>";
-        else annHtml+="<span class='ann ann-fire' style='color:"+showFI.col+";border-color:"+showFI.col.replace("1)","0.4)")+"' onclick='document.getElementById(\"pop-ttl\").textContent=\"\";document.getElementById(\"pop-body\").innerHTML=\"\";showFireDangerPop("+(fd.currentFFDI!==null?fd.currentFFDI:"null")+","+fd.todayMaxFFDI+","+fd.df+")'>"+fireLabel+"</span>";
-      }
-    }
     // Heatwave pill — fires for today OR tomorrow so there is a day of lead time.
     // Cache-derived climatology only; silent where we have none.
     window._HWDAYS=null;window._HWPILLDATE=null;
@@ -1312,7 +1216,8 @@ function renderScore(areaId,gaugeId,r,temp,effDP,wind,wxCode,rain){
   }
   for(var i=0;i<verdictAnns.length;i++)annHtml+=annSpan(verdictAnns[i]);
   document.getElementById(areaId).innerHTML=
-    (alertHtml?"<div class='alert-strip'>"+alertHtml+"</div>":"")
+    (areaId==="live-score-area"&&typeof warnBox==="function"?warnBox():"")      // official warnings (warnings.js)
+    +(alertHtml?"<div class='alert-strip'>"+alertHtml+"</div>":"")
     +"<div class='score-hero'>"
     +"<div class='ring-wrap' onclick='showBreakdown("+r.tP+","+r.hP+","+r.iP+","+r.wP+","+score+","+temp+","+effDP+","+wind+","+(r.rP||0)+","+(rain==null?"null":rain)+","+(r.sleep?1:0)+")' title='Score breakdown'>"+scoreRing(score)
     +"<div class='ring-centre'>"

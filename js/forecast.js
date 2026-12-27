@@ -4,6 +4,7 @@
 function renderForecast(fc){
   window._FC=fc;
   if(typeof fireLoad==="function")fireLoad(fc);        // official fire danger ratings (fire.js)
+  if(typeof warnLoad==="function")warnLoad(fc);        // official warnings (warnings.js)
   render7Day(fc);
   document.getElementById("forecast-wrap").style.display="block";
   if(typeof fcMapUpdate==="function")fcMapUpdate();   // the map under the tiles (fcmap.js)
@@ -1098,10 +1099,7 @@ function show7DaySlot(di){
     var dayGust=null,gArr=fc.hourly&&fc.hourly.wind_gusts_10m?fc.hourly.wind_gusts_10m:[];
     for(var gi=0;gi<slots.length;gi++){var gv=gArr[slots[gi].idx];if(gv!=null&&(dayGust===null||gv>dayGust))dayGust=gv;}
     var windLine=windMax!==null?("Peak wind "+windMax+" km/h ("+beaufort(windMax).n+")"+(dayGust!==null&&dayGust>GUST_SHOW?", gusts to "+Math.round(dayGust)+" km/h":"")):"";
-    var fireLine=fireIsAU(fc)?fireDayLine(fc,dateKey,di):"";
-    var dayMaxFFDI=fireIsAU(fc)?null:getMaxFFDIForDay(fc,dateKey);
-    var dayFI=dayMaxFFDI!==null?ffdiInfo(dayMaxFFDI):null;
-            if(dayFI)fireLine="<div style='color:"+dayFI.col+";cursor:pointer' onclick='showFireDangerPop(null,"+dayMaxFFDI+","+(fc.daily&&fc.daily.precipitation_sum?Math.round(calcDroughtFactor(fc.daily.precipitation_sum.slice(Math.max(0,dOff-20),dOff))*10)/10:5)+","+di+")'>🔥 Fire danger peak: "+dayFI.label+" ("+dayMaxFFDI+")</div>";
+    var fireLine=fireDayLine(fc,dateKey,di);
     var uvHrs2=fc.hourly&&fc.hourly.uv_index?fc.hourly.uv_index:[];
     var dayMaxUV=0;
     for(var ui=0;ui<slots.length;ui++){

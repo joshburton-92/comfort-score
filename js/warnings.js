@@ -1,0 +1,209 @@
+// Comfort Score · warnings.js — official Bureau of Meteorology warnings (Australia)
+// Loaded by index.html after fire.js (classic script, deferred). All names are global.
+//
+// /api/warnings (the comfortscore-warnings Worker) gives every current warning in Australia with the
+// Bureau's area codes. js/warning-areas.json (made once with warnings-setup.html) has the Bureau's own
+// boundaries for those codes, so this place's areas are worked out here on the phone and no location is sent.
+//
+// Rule for the whole file: "no warnings" is only ever shown after a successful check of both. Anything
+// else says it couldn't check.
+var WARN_API="/api/warnings",WARN_MAP="js/warning-areas.json?v=1";
+var WARN_FRESH=5*60000,WARN_RETRY=60000,WARN_KEEP=3*3600000;
+var WARN_LINK="https://www.bom.gov.au/weather-and-climate/warnings-and-alerts";
+// How close to an area's edge still counts (km): the stored outlines are simplified, so lean towards including
+var WARN_NEAR={PW:0.5,FW:0.5,ME:0.5,RC:0.5,FL:0.5,MW:3,TW:3};
+// Listed, but not worth turning the box red for
+var WARN_MINOR=/^(Sheep Grazier Warning|Exposure|Frost|Hazardous Road Conditions|Wind)$/;
+var _warn={list:null,at:0,checked:0,busy:false,err:false,stale:false},_warnMap=null,_warnHere={},_warnTxt={};
+
+function warnIsAU(fc){return!!fc&&/^Australia\//.test(fc.timezone||"");}
+function warnKey(){return window._currentLat==null?"":(+window._currentLat).toFixed(3)+","+(+window._currentLon).toFixed(3);}
+
+// ── Which of the Bureau's areas this place is in ─────────────────────────────
+function warnRings(a){
+  // Rings are stored as whole thousandths of a degree, each point as the step from the one before
+  return a.map(function(r){var o=[],x=0,y=0;for(var i=0;i<r.length;i+=2){x+=r[i];y+=r[i+1];o.push(x/1000,y/1000);}return o;});
+}
+function warnKmTo(rings,lat,lon){
+  var kx=111.2*Math.cos(lat*Math.PI/180),ky=111.2,ins=false,best=1e9;
+  rings.forEach(function(r){
+    for(var n=r.length,i=0,j=n-2;i<n;j=i,i+=2){
+      var x1=(r[j]-lon)*kx,y1=(r[j+1]-lat)*ky,x2=(r[i]-lon)*kx,y2=(r[i+1]-lat)*ky;
+      if((y1>0)!==(y2>0)&&0<(x2-x1)*(0-y1)/(y2-y1)+x1)ins=!ins;
+      var dx=x2-x1,dy=y2-y1,L=dx*dx+dy*dy,t=L?Math.max(0,Math.min(1,-(x1*dx+y1*dy)/L)):0,cx=x1+t*dx,cy=y1+t*dy,d=cx*cx+cy*cy;
+      if(d<best)best=d;
+    }
+  });
+  return ins?0:Math.sqrt(best);
+}
+function warnType(code){return code.split("_")[1].slice(0,2);}
+function warnResolve(map,lat,lon){
+  var codes={},st=null,types={};
+  Object.keys(map.a).forEach(function(c){
+    var t=warnType(c),b=map.a[c][2],near=WARN_NEAR[t];types[t]=1;if(near==null)return;
+    var px=near/(111.2*Math.cos(lat*Math.PI/180)),py=near/111.2;
+    if(lon*1000<b[0]-px*1000||lon*1000>b[2]+px*1000||lat*1000<b[1]-py*1000||lat*1000>b[3]+py*1000)return;
+    var d=warnKmTo(warnRings(map.a[c][1]),lat,lon);
+    if(d<=near){codes[c]=map.a[c][0];if(t==="PW"&&(!st||d===0))st=c.split("_")[0];}
+  });
+  // Cyclone warnings name towns: the ones within 50 km count, and the three nearest within 150 km
+  var pts=Object.keys(map.p||{}).map(function(c){return{c:c,d:haversineKm(lat,lon,map.p[c][1]/1000,map.p[c][2]/1000)};}).filter(function(x){return x.d<=150;}).sort(function(a,b){return a.d-b.d;});
+  var towns={};pts.forEach(function(x,i){if(i<3||x.d<=50)towns[x.c]=map.p[x.c][0];});
+  if(pts.length||Object.keys(map.p||{}).length)types.PT=1;
+  if(!st){var any=Object.keys(codes)[0]||(pts[0]&&pts[0].c);st=any?any.split("_")[0]:null;}
+  return{codes:codes,towns:towns,st:st,types:types};
+}
+function warnArea(){
+  var key=warnKey();
+  if(_warnHere[key])return Promise.resolve(_warnHere[key]);
+  return(_warnMap?Promise.resolve(_warnMap):fetchJSONTimeout(WARN_MAP,20000)).then(function(m){
+    if(!m||!m.a||!Object.keys(m.a).length)throw new Error("areas");
+    _warnMap=m;
+    return _warnHere[key]=warnResolve(m,+key.split(",")[0],+key.split(",")[1]);
+  });
+}
+
+// ── Checking ─────────────────────────────────────────────────────────────────
+function warnLoad(fc,force){
+  if(!warnIsAU(fc)||!warnKey())return;
+  var w=_warn,key=warnKey(),age=Date.now()-w.at;
+  if(w.busy&&w.key===key)return;
+  if(!force&&w.key===key&&age<(w.err?WARN_RETRY:WARN_FRESH))return;
+  w.busy=true;w.key=key;
+  var list=age<WARN_FRESH&&w.list&&!w.err&&!force?Promise.resolve(null):fetchJSONTimeout(WARN_API,40000);
+  Promise.all([warnArea(),list]).then(function(r){
+    if(_warn.key!==key)return;
+    var d=r[1];
+    if(d){if(!d.ok||!Array.isArray(d.warnings)||!d.checked)throw new Error("list");w.list=d.warnings;w.checked=d.checked;w.stale=!!d.stale;w.part=!!d.partial;w.at=Date.now();}
+    w.err=false;
+  }).catch(function(){if(_warn.key===key){w.err=true;w.at=Date.now();}})
+  .then(function(){
+    if(_warn.key!==key)return;
+    w.busy=false;
+    if(typeof reRenderLive==="function"&&window._FC)reRenderLive();
+    if(w.part&&!w.err&&!(w.tries>4)){w.tries=(w.tries||0)+1;setTimeout(function(){warnLoad(window._FC,true);},1500);}else if(!w.part)w.tries=0;
+    if(document.getElementById("warn-list"))showWarnings();
+  });
+}
+// null: not known (still checking, or it couldn't check)
+function warnNow(){
+  var w=_warn,here=_warnHere[warnKey()];
+  if(!w.list||!here||Date.now()-w.checked>WARN_KEEP)return null;
+  var now=Date.now(),on=[],unsure=[];
+  w.list.forEach(function(x){
+    if(x.to&&x.to<=now)return;
+    var hit=[],known=false,mine=false;
+    x.areas.forEach(function(c){
+      var t=warnType(c),st=c.split("_")[0];
+      if(st===here.st)mine=true;
+      if(here.codes[c]!=null)hit.push(here.codes[c]);
+      else if(x.ev==="Tropical Cyclone"&&here.towns[c]!=null)hit.push(here.towns[c]);
+      else if(/_FA001$/.test(c)&&st===here.st)hit.push("the whole state");
+      if(here.types[t]&&t!=="PT"||t==="PT"&&here.types.PT||t==="RS"||/_FA001$/.test(c))known=true;     // RS: one river gauge, always listed with its catchment
+    });
+    if(hit.length)on.push({w:x,where:hit.filter(function(n,i){return n&&hit.indexOf(n)===i;}),name:warnName(x),minor:warnMinor(x)});
+    else if(!known&&mine)unsure.push(x);
+  });
+  var R={Extreme:4,Severe:3,Unknown:2.5,Moderate:2,Minor:1};
+  on.sort(function(a,b){return a.minor-b.minor||(R[b.w.sev]||2)-(R[a.w.sev]||2)||(b.w.sent||0)-(a.w.sent||0);});
+  return{on:on,unsure:unsure};
+}
+// A calm entry: graziers, bushwalkers, frost, road weather and ordinary coastal wind. A gale or worse isn't calm.
+function warnMinor(x){return WARN_MINOR.test(x.ev)&&!(x.ev==="Wind"&&/^(gale|storm|hurricane)/i.test(x.head))?1:0;}
+// "Severe Thunderstorm Warning for the …" → "Severe thunderstorm warning"
+function warnName(x){
+  var m=/^(.*?\b(?:warning|watch|alert|advice)(?: to sheep graziers)?)\b/i.exec(x.head),n=m?m[1]:x.head.slice(0,70);
+  if(/^wind warning$|^strong wind|^gale|^storm force|^hurricane force/i.test(n)&&x.ev==="Wind")n="Coastal "+n;
+  n=n.toLowerCase().replace(/^./,function(c){return c.toUpperCase();});
+  return n;
+}
+function warnWhen(t){
+  var tz=window._FC&&window._FC.timezone||undefined,d=new Date(t),D=function(v){return new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"}).format(v);};
+  var h=new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"numeric",minute:"2-digit",hour12:true}).format(d).replace(/\s/g," ").toLowerCase(),a=D(d),n=D(new Date());
+  if(a===n)return h+" today";
+  if(a===D(new Date(Date.now()+864e5)))return h+" tomorrow";
+  if(a===D(new Date(Date.now()-864e5)))return h+" yesterday";
+  return h+" "+new Intl.DateTimeFormat("en-AU",{timeZone:tz,weekday:"short",day:"numeric",month:"short"}).format(d);
+}
+function warnEsc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c];});}
+
+// ── The box at the top of the main card ──────────────────────────────────────
+function warnBox(){
+  if(!warnIsAU(window._FC))return"";
+  var n=warnNow(),w=_warn,btn=function(cls,inner){return"<button type='button' class='wn "+cls+"' onclick='showWarnings()'>"+inner+"</button>";};
+  if(!n)return w.err?btn("err","Couldn’t check for official warnings ›"):btn("ok","Checking for official warnings…");
+  if(n.on.length){
+    var seen={},names=n.on.filter(function(o){if(seen[o.name])return false;return seen[o.name]=1;}),red=n.on.some(function(o){return!o.minor;});
+    return btn(red?"red":"calm","<span class='wn-h'>⚠️ Warnings<span class='wn-go'>›</span></span>"+names.map(function(o){return"<span class='wn-l'>"+warnEsc(o.name)+"</span>";}).join("")
+      +(w.err||w.stale?"<span class='wn-s'>As of "+warnWhen(w.checked)+". Couldn’t check since.</span>":""));
+  }
+  if(w.err||w.stale)return btn("err","No warnings as of "+warnWhen(w.checked)+", but couldn’t check since ›");
+  if(w.part)return btn("ok","Checking for official warnings…");
+  if(n.unsure.length)return btn("err","A warning in your state couldn’t be matched to this place ›");
+  return btn("ok","No current warnings ›");
+}
+
+// ── The list, and one warning in full ────────────────────────────────────────
+function warnPop(title,html){
+  document.getElementById("pop-ttl").textContent=title;
+  document.getElementById("pop-body").innerHTML="<div class='washing-reason'>"+html+"</div>";
+  document.getElementById("pop-ov").classList.add("open");
+  document.getElementById("pop-body").scrollTop=0;
+}
+function warnCredit(){return"<div class='wn-foot'>Warnings are from the <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>Bureau of Meteorology</a>, © Commonwealth of Australia. They can take a few minutes to reach this app, so in an emergency go by the Bureau, ABC local radio and your emergency services. In a life-threatening emergency call 000.</div>";}
+function showWarnings(){
+  var n=warnNow(),w=_warn,h="<div id='warn-list'>";
+  if(w.err&&!w.busy&&Date.now()-w.at>3000)warnLoad(window._FC,true);
+  if(!n)h+="<div class='wn-none'>"+(w.err&&!w.busy?"<b>Couldn’t check for warnings.</b> That doesn’t mean there aren’t any: look on the <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>Bureau’s warnings page</a>.":"Checking with the Bureau…")+"</div>";
+  else{
+    window._warnOn=n.on;
+    if(!n.on.length)h+="<div class='wn-none'><b>No current warnings"+(w.err||w.stale?" as of "+warnWhen(w.checked)+", and couldn’t check since":n.unsure.length?" that name this place’s areas":" for this place")+".</b></div>";
+    n.on.forEach(function(o,i){h+="<button type='button' class='wn-i"+(o.minor?" calm":"")+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(o.name)+"</b><small>"+(o.where.length?warnEsc(warnJoin(o.where)):"")+(o.w.to?(o.where.length?" · ":"")+"until "+warnWhen(o.w.to):"")+"</small></span><i>›</i></button>";});
+    if(n.unsure.length)h+="<div class='wn-none'>Also current in your state, for areas this app can’t match to a place: "+warnEsc(warnJoin(n.unsure.map(warnName).filter(function(x,i,a){return a.indexOf(x)===i;})))+". <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>See the Bureau’s page</a>.</div>";
+    h+="<div class='wn-chk'>"+(w.err||w.stale?"Last checked ":"Checked ")+warnWhen(w.checked)+".</div>";
+  }
+  warnPop("Warnings ⚠️",h+warnCredit()+"</div>");
+}
+function warnJoin(a){return a.length>3?a.slice(0,3).join(", ")+" and "+(a.length-3)+" more":a.length>1?a.slice(0,-1).join(", ")+" and "+a[a.length-1]:a[0]||"";}
+function showWarning(i){
+  var o=(window._warnOn||[])[i];if(!o)return showWarnings();
+  var x=o.w,k=x.id+x.sent,own=[x.head+".",x.desc,x.inst].filter(Boolean).join("\n\n"),got=_warnTxt[k];
+  var h="<div class='wn-top"+(o.minor?" calm":"")+"'><b>"+warnEsc(o.name)+"</b>"
+    +"<small>"+(x.sent?"Issued "+warnWhen(x.sent):"")+(x.from&&x.from>Date.now()?" · from "+warnWhen(x.from):"")+(x.to?" · until "+warnWhen(x.to):"")+"</small></div>"
+    +(o.where.length?"<div class='wn-where'>This place is in: <b>"+warnEsc(o.where.join(", "))+"</b></div>":"")
+    +(x.ev==="Riverine Flood"?"<div class='wn-where'>It’s for rivers and creeks across that catchment, so it doesn’t mean this address will flood.</div>":"")
+    +"<div id='warn-full'>"+warnText(got||own)+(got===undefined?"<div class='wn-chk'>Getting the full bulletin…</div>":"")+"</div>"
+    +"<button type='button' class='wn-back' onclick='showWarnings()'>‹ All warnings</button>"+warnCredit();
+  window._warnOpen=k;warnPop(o.name,h);
+  if(got===undefined)fetchTextTimeout(WARN_API+"/text/"+x.id,20000).then(function(t){_warnTxt[k]=t;}).catch(function(){_warnTxt[k]=null;}).then(function(){
+    var el=document.getElementById("warn-full");
+    if(el&&window._warnOpen===k)el.innerHTML=warnText(_warnTxt[k]||own)+(_warnTxt[k]?"":"<div class='wn-chk'>This is the Bureau’s summary. The full bulletin couldn’t be loaded.</div>");
+    if(_warnTxt[k]===null)delete _warnTxt[k];
+  });
+}
+function fetchTextTimeout(url,ms){
+  var c=typeof AbortController==="function"?new AbortController():null,t=setTimeout(function(){if(c)c.abort();},ms);
+  return fetch(url,c?{signal:c.signal}:{}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.text();}).then(function(s){clearTimeout(t);if(!s.trim())throw new Error("empty");return s;},function(e){clearTimeout(t);throw e;});
+}
+// The Bureau's plain text is broken into short lines for teleprinters. The words stay exactly as issued: this
+// only joins the broken lines, keeps bullets and headings apart, and lets tables scroll sideways.
+function warnText(t){
+  var L=String(t).replace(/\r/g,"").replace(/\n+Copyright Commonwealth of Australia[\s\S]*$/i,"").split("\n"),out=[],p=null,tb=null;
+  if(/^ID[A-Z]\d{5}\s*$/.test(L[0]))L.shift();
+  if(/^Australian Government Bureau of Meteorology\s*$/.test(L[0]))L.shift();
+  var end=function(){if(p)out.push("<p"+(p.b?" class='wn-b'":p.h?" class='wn-hd'":"")+">"+warnLink(warnEsc(p.t))+"</p>");p=null;if(tb)out.push("<pre>"+warnEsc(tb.join("\n"))+"</pre>");tb=null;};
+  L.forEach(function(l,i){
+    var s=l.trim();
+    if(!s){end();return;}
+    if(/\S {3,}\S/.test(s)&&!/^[*•-]\s/.test(s)){if(!tb)end();(tb=tb||[]).push(l.replace(/\s+$/,""));return;}
+    if(tb)end();
+    var bul=/^[*•-]\s+/.test(s),prev=(L[i-1]||"").trim();
+    if(p&&!bul&&prev.length>=55&&!/[:]$/.test(prev)&&!(prev===prev.toUpperCase()&&/[A-Z]{4}/.test(prev)))p.t+=" "+s;
+    else{end();p={t:s.replace(/^[*•-]\s+/,""),b:bul,h:s===s.toUpperCase()&&/[A-Z]{4}/.test(s)||/^[^.]{3,60}:$/.test(s)};}
+  });
+  end();return out.join("");
+}
+function warnLink(s){return s.replace(/\b(https?:\/\/[^\s<>()]+|www\.[a-z0-9.-]+\.[a-z]{2,}(?:\/[^\s<>()]*)?)/gi,function(u){var e=/[.,;:]+$/.exec(u),v=e?u.slice(0,-e[0].length):u;return"<a href='"+(/^http/i.test(v)?v:"https://"+v)+"' target='_blank' rel='noopener'>"+v+"</a>"+(e?e[0]:"");});}
+
+setInterval(function(){if(document.visibilityState==="visible"&&window._FC)warnLoad(window._FC);},60000);
+document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible"&&window._FC)warnLoad(window._FC);});

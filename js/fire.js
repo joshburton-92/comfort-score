@@ -1,4 +1,5 @@
-// Comfort Score · fire.js — fire danger in Australia: official ratings, and an estimate for where you are
+// Comfort Score · fire.js — fire danger: official ratings and a local estimate in Australia, the
+// Canadian Fire Weather Index everywhere else (last section)
 // Loaded by index.html after hazards.js (classic script, deferred). All names are global.
 //
 // Official: the Bureau of Meteorology's rating and Fire Behaviour Index (FBI) for each fire weather
@@ -11,7 +12,7 @@
 // nearby is scored by itself and the highest counts. Fuel amounts are typical ones, not measured.
 //
 // What's around home is kept inside default_loc ({fire:{f:[kinds],dry:"green|part|full",at:ms}}), so it
-// belongs to that place and syncs with it. Outside Australia hazards.js still uses the McArthur index.
+// belongs to that place and syncs with it.
 var FIRE_BOM="https://services1.arcgis.com/vHnIGBHHqDR6y0CR/arcgis/rest/services/Fire_Districts_-_4_Day_Forecast/FeatureServer/5/query";
 var FIRE_CFS="https://cfs.geohub.sa.gov.au/server/rest/services/CFS_Custodial_Read/South_Australia_Fire_Danger_Ratings_Read/FeatureServer/1/query";
 var FIRE_FRESH=30*60000,FIRE_RETRY=2*60000,FIRE_DRYDAYS=21;
@@ -71,8 +72,13 @@ function fireDrought(fc,date){
 }
 
 // ── What's around ────────────────────────────────────────────────────────────
-function fireHome(){try{var d=JSON.parse(localStorage.getItem("default_loc")||"null");return d&&d.lat!=null?d:null;}catch(e){return null;}}
-function fireAtHome(){var d=fireHome();return!!d&&window._currentLat!=null&&haversineKm(+d.lat,+d.lon,+window._currentLat,+window._currentLon)<3;}
+function fireHome(){try{var d=JSON.parse(localStorage.getItem("default_loc")||"null");return d&&(d.lat!=null||d.stationId)?d:null;}catch(e){return null;}}
+// Home can be a weather station, sometimes saved without its position, so that's matched by its ID
+function fireAtHome(){
+  var d=fireHome(),w=window._currentWU;if(!d)return false;
+  if(d.stationId&&w&&w.stationId===d.stationId)return true;
+  return d.lat!=null&&window._currentLat!=null&&haversineKm(+d.lat,+d.lon,+window._currentLat,+window._currentLon)<3;
+}
 // kinds nearby, and how dry the grass is if they've said so lately. set: chosen, not assumed
 function fireSetting(){
   var s=fireAtHome()?fireHome().fire||{}:{},f=(s.f||[]).filter(function(k){return FIRE_KIND[k];});
@@ -171,16 +177,18 @@ function fireRange(fc,date,e){
 
 // ── Pill, day line and pop-up ────────────────────────────────────────────────
 function firePill(fc){
+  if(!fireIsAU(fc))return fwiPill(fc);
   var today=fireDateIn(fc.timezone,Date.now());
   if(_fire&&_fire.key===fireKey()&&_fire.busy&&!_fire.days)return null;       // wait for the official rating
   var d=fireDay(fc,today);if(!d||(!d.info&&!(d.off&&d.off.ban)))return null;
   var ban=d.off&&d.off.ban,i=d.info||ffdiInfo(12),al=d.fbi>=24||ban;
-  return{alert:al,html:"<span class='ann ann-fire' style='color:"+i.col+";border-color:"+i.col+"' onclick='showFirePop(\""+today+"\",null)'>🔥 "+(al?"Fire danger: ":"")+i.label+(d.off?"":" (estimate)")+(ban?" · total fire ban":"")+"</span>"};
+  return{alert:al,html:"<span class='ann ann-fire' style='color:"+i.tx+";border-color:"+i.col+";background:"+hzRgba(i.col,0.18)+"' onclick='showFirePop(\""+today+"\",null)'>🔥 "+(al?"Fire danger: ":"")+i.label+(d.off?"":" (estimate)")+(ban?" · total fire ban":"")+"</span>"};
 }
 function fireDayLine(fc,date,di){
+  if(!fireIsAU(fc))return fwiDayLine(fc,date,di);
   var d=fireDay(fc,date);if(!d||(!d.info&&!(d.off&&d.off.ban)))return"";
-  var i=d.info||{label:"No rating",col:"var(--text)"};
-  return"<div style='color:"+i.col+";cursor:pointer' onclick='showFirePop(\""+date+"\","+di+")'>🔥 Fire danger"+(d.off?"":" estimate")+": "+i.label+" ("+d.fbi+")"+(d.off&&d.off.ban?" · total fire ban":"")+" ›</div>";
+  var i=d.info||{label:"No rating",tx:"var(--text)"};
+  return"<div style='color:"+i.tx+";cursor:pointer' onclick='showFirePop(\""+date+"\","+di+")'>🔥 Fire danger"+(d.off?"":" estimate")+": "+i.label+" ("+d.fbi+")"+(d.off&&d.off.ban?" · total fire ban":"")+" ›</div>";
 }
 function fireHr(h){return h===0?"midnight":h===12?"midday":h<12?h+" am":(h-12)+" pm";}
 function showFirePop(date,backDi){
@@ -216,11 +224,121 @@ function showFirePop(date,backDi){
     }else adv+="<div style='margin-top:5px'>This assumes long grass and bush nearby"+(grassy?", with the grass about "+e.cure+"% dry":"")+"."+(fireHome()?" You can say what’s around your own home from your home location.":" Set this as your default location (⌂) to say what’s around you.")+"</div>";
     adv+="<div style='margin-top:7px'>⛰️ This assumes flat ground. Fire runs faster uphill, roughly doubling in speed for every 10° of slope, so a home above a gully or slope is at more risk than the number suggests.</div></div>";
   }
-  hazardPop({title:"Fire danger",col:main?main.col:"#64BF30",
+  hazardPop({title:"Fire danger",col:main?main.col:"#64BF30",tx:main?main.tx:"var(--fd-mod)",
     headline:"🔥 "+(main?main.label+" fire danger":o?"No fire danger rating":"Low fire danger")+(o?" · "+o.fbi:e?" · estimate":""),
     sub:(o?"Official rating for "+o.dist+", "+dn:busy?"Getting the official rating…":_fire&&_fire.err==="load"?dn+" · The official rating didn’t load, so this is an estimate":_fire&&_fire.days&&date>Object.keys(_fire.days).sort().pop()?dn+" · Official ratings aren’t out this far ahead, so this is an estimate":dn+" · No official rating found for here, so this is an estimate"),
     lead:main?key[main.label]:"Most fires are unlikely to spread fast or be a threat.",
     advice:"<div id='fire-pop'>"+adv+"</div>",
     foot:"Official ratings: Bureau of Meteorology"+(_fire&&_fire.state==="SA"?" and CFS":"")+", by way of public map services that can lag the source. They’re set by the most dangerous tenth of the whole district, not by one spot. Later days are preliminary and can change. The estimate uses this place’s forecast with the grass and forest models behind the official system, typical fuel amounts and flat ground. It’s a guide only. In a fire, follow official warnings, and call 000 in an emergency.",
+    backDi:backDi});
+}
+
+// ── Outside Australia: the Canadian Fire Weather Index (FWI) ─────────────────
+// Van Wagner & Pickett 1985/1987, worked out once a day from midday temperature, humidity and wind and
+// the rain in the 24 hours before. It describes the mid-afternoon peak. Three moisture codes carry over
+// from day to day: fine surface fuels (FFMC), the layer under them (DMC) and deep, slow-drying fuels (DC).
+// The deep one takes weeks to settle and the forecast only holds 32 past days, so those days are run
+// twice: the first time through stands in for the month before.
+// Classes are the ones the EU's global and European fire systems (GWIS and EFFIS) use for every country.
+var FWI_CLS=[
+  {at:70,label:"Very extreme",col:"#C2185B",tx:"var(--fd-vext)",lead:"Fires could spread very fast and be close to impossible to control."},
+  {at:50,label:"Extreme",col:"#E5391F",tx:"var(--fd-red)",lead:"Fires could start easily, spread fast and be very hard to control."},
+  {at:38,label:"Very high",col:"#F78100",tx:"var(--fd-ext)",lead:"Fires could start easily, spread quickly and be hard to control."},
+  {at:21.3,label:"High",col:"#FFDD39",tx:"var(--fd-high)",lead:"Fires could start easily and spread. Take care with anything that could spark."},
+  {at:11.2,label:"Moderate",col:"#64BF30",tx:"var(--fd-mod)",lead:"Fires can start, but usually spread slowly enough to control."}];
+function fwiInfo(v){for(var i=0;i<FWI_CLS.length;i++)if(v>=FWI_CLS[i].at)return FWI_CLS[i];return null;}
+// Day-length factors by month, for the latitude band
+function fwiLe(lat,m){
+  return(lat>=30?[6.5,7.5,9,12.8,13.9,13.9,12.4,10.9,9.4,8,7,6]:lat>=10?[7.9,8.4,8.9,9.5,9.9,10.2,10.1,9.7,9.1,8.6,8.1,7.8]
+    :lat>-10?[9,9,9,9,9,9,9,9,9,9,9,9]:lat>-30?[10.1,9.6,9.1,8.5,8.1,7.8,7.9,8.3,8.9,9.4,9.9,10.2]:[11.5,10.5,9.2,7.9,6.8,6.2,6.5,7.4,8.7,10,11.2,11.8])[m-1];
+}
+function fwiLf(lat,m){
+  var N=[-1.6,-1.6,-1.6,0.9,3.8,5.8,6.4,5,2.4,0.4,-1.6,-1.6];
+  return lat>=10?N[m-1]:lat>-10?1.4:N[(m+5)%12];
+}
+// One day. s: yesterday's {f,p,d}; returns today's, with isi, bui and fwi
+function fwiStep(s,t,rh,w,rain,lat,m){
+  rh=Math.max(0,Math.min(100,rh));w=Math.max(0,w);rain=Math.max(0,rain);
+  // Fine fuels
+  var mo=147.2*(101-s.f)/(59.5+s.f);
+  if(rain>0.5){
+    var rf=rain-0.5,mr=mo+42.5*rf*Math.exp(-100/(251-mo))*(1-Math.exp(-6.93/rf));
+    if(mo>150)mr+=0.0015*Math.pow(mo-150,2)*Math.sqrt(rf);
+    mo=Math.min(250,mr);
+  }
+  var ed=0.942*Math.pow(rh,0.679)+11*Math.exp((rh-100)/10)+0.18*(21.1-t)*(1-Math.exp(-0.115*rh)),mm=mo;
+  if(mo>ed){
+    var ko=0.424*(1-Math.pow(rh/100,1.7))+0.0694*Math.sqrt(w)*(1-Math.pow(rh/100,8));
+    mm=ed+(mo-ed)*Math.pow(10,-ko*0.581*Math.exp(0.0365*t));
+  }else{
+    var ew=0.618*Math.pow(rh,0.753)+10*Math.exp((rh-100)/10)+0.18*(21.1-t)*(1-Math.exp(-0.115*rh));
+    if(mo<ew){
+      var q=(100-rh)/100,kl=0.424*(1-Math.pow(q,1.7))+0.0694*Math.sqrt(w)*(1-Math.pow(q,8));
+      mm=ew-(ew-mo)*Math.pow(10,-kl*0.581*Math.exp(0.0365*t));
+    }
+  }
+  var f=Math.max(0,Math.min(101,59.5*(250-mm)/(147.2+mm)));
+  // The layer under them
+  var p=s.p;
+  if(rain>1.5){
+    var re=0.92*rain-1.27,mp=20+Math.exp(5.6348-p/43.43),b=p<=33?100/(0.5+0.3*p):p<=65?14-1.3*Math.log(p):6.2*Math.log(p)-17.2;
+    p=Math.max(0,244.72-43.43*Math.log(mp+1000*re/(48.77+b*re)-20));
+  }
+  p+=t>-1.1?1.894*(t+1.1)*(100-rh)*fwiLe(lat,m)*1e-4:0;
+  // Deep fuels
+  var d=s.d;
+  if(rain>2.8){var rd=0.83*rain-1.27;d=Math.max(0,400*Math.log(800/(800*Math.exp(-d/400)+3.937*rd)));}
+  d+=Math.max(0,0.36*(Math.max(-2.8,t)+2.8)+fwiLf(lat,m))/2;
+  // Spread, fuel available, and the index
+  var mi=147.2*(101-f)/(59.5+f),isi=0.208*Math.exp(0.05039*w)*91.9*Math.exp(-0.1386*mi)*(1+Math.pow(mi,5.31)/4.93e7);
+  var bui=p<=0?0:p<=0.4*d?0.8*p*d/(p+0.4*d):p-(1-0.8*d/(p+0.4*d))*(0.92+Math.pow(0.0114*p,1.7));bui=Math.max(0,bui);
+  var B=0.1*isi*(bui<=80?0.626*Math.pow(bui,0.809)+2:1000/(25+108.64*Math.exp(-0.023*bui)));
+  return{f:f,p:p,d:d,isi:isi,bui:bui,fwi:B>1?Math.exp(2.72*Math.pow(0.434*Math.log(B),0.647)):B};
+}
+// The index for every day in the forecast: {date:{fwi,isi,bui,…}}, kept until the forecast changes
+var _fwi=null;
+function fwiDays(fc){
+  if(!fc||!fc.hourly||!fc.hourly.relative_humidity_2m)return{};
+  if(_fwi&&_fwi.fc===fc)return _fwi.days;
+  var H=fc.hourly,by={},ds=[],D=fc.daily||{},lat=fc.latitude!=null?fc.latitude:window._currentLat||45;
+  for(var i=0;i<H.time.length;i++)if(H.time[i].slice(11,13)==="12"){
+    var dt=H.time[i].slice(0,10),r=0,n=0;
+    for(var k=Math.max(0,i-23);k<=i;k++)if(H.precipitation&&H.precipitation[k]!=null){r+=H.precipitation[k];n++;}
+    if(!n){var di=(D.time||[]).indexOf(dt);r=di>=0&&(D.precipitation_sum||[])[di]||0;}
+    if(H.temperature_2m[i]==null||H.relative_humidity_2m[i]==null||H.wind_speed_10m[i]==null)continue;
+    ds.push([dt,H.temperature_2m[i],H.relative_humidity_2m[i],H.wind_speed_10m[i],r]);
+  }
+  var today=fireDateIn(fc.timezone,Date.now()),s={f:85,p:6,d:15},past=ds.filter(function(x){return x[0]<today;});
+  function run(l,keep){l.forEach(function(x){s=fwiStep(s,x[1],x[2],x[3],x[4],lat,+x[0].slice(5,7));if(keep)by[x[0]]=s;});}
+  if(past.length>=20)run(past,false);
+  run(ds,true);
+  _fwi={fc:fc,days:past.length>=20?by:{}};      // a backup forecast without the past weeks can't give one
+  return _fwi.days;
+}
+// In a desert the weather alone scores high all year, though there may be little to burn
+function fwiDesert(){var e=window._climCur;return!!(e&&e.koppen&&typeof koppenKey==="function"&&/^BW/.test(koppenKey(e.koppen)||""));}
+function fwiPill(fc){
+  var today=fireDateIn(fc.timezone,Date.now()),x=fwiDays(fc)[today],i=x&&fwiInfo(x.fwi);if(!i)return null;
+  var al=x.fwi>=38&&!fwiDesert();
+  return{alert:al,html:"<span class='ann ann-fire' style='color:"+i.tx+";border-color:"+i.col+";background:"+hzRgba(i.col,0.18)+"' onclick='showFwiPop(\""+today+"\",null)'>🔥 "+(al?"Fire danger: ":"")+i.label+"</span>"};
+}
+function fwiDayLine(fc,date,di){
+  var x=fwiDays(fc)[date],i=x&&fwiInfo(x.fwi);
+  return i?"<div style='color:"+i.tx+";cursor:pointer' onclick='showFwiPop(\""+date+"\","+di+")'>🔥 Fire danger: "+i.label+" ("+Math.round(x.fwi)+") ›</div>":"";
+}
+function showFwiPop(date,backDi){
+  var fc=window._FC,x=fwiDays(fc)[date];if(!x)return;
+  var i=fwiInfo(x.fwi),big=x.fwi>=38,pick=function(v,a){for(var k=0;k<a.length;k++)if(v<a[k][0])return a[k][1];};
+  var dn=new Date(date+"T12:00:00Z").toLocaleDateString("en-AU",{weekday:"long",day:"numeric",month:"long",timeZone:"UTC"});
+  hazardPop({title:"Fire danger",col:i?i.col:"#64BF30",tx:i?i.tx:"var(--fd-mod)",
+    headline:"🔥 "+(i?i.label:"Low")+" fire danger · "+Math.round(x.fwi),
+    sub:"Fire Weather Index estimate, "+dn,
+    lead:i?i.lead:"Fires are unlikely to start easily or spread far.",
+    advice:(big?"If you’re near bush, forest or dry grass, know how you’d leave and where you’d go, and keep up with local warnings. Avoid anything outdoors that makes a flame or sparks."
+        :"Check local restrictions before lighting fires or using machinery outdoors.")
+      +"<div class='fire-est'><div>💨 Spread: <b>"+pick(x.isi,[[3.2,"slow"],[7.5,"moderate"],[13.4,"fast"],[1e9,"very fast"]])+"</b>, from the wind and how dry the fine fuels are</div>"
+      +"<div>🪵 Dry fuel to burn: <b>"+pick(x.bui,[[24.2,"little"],[40.7,"some"],[73.3,"a lot"],[1e9,"a great deal"]])+"</b>, from the past weeks’ rain and heat</div></div>"
+      +(fwiDesert()?"<div style='margin-top:9px'>🏜️ This is a desert climate. The weather alone scores high here most of the year, but where there’s little to burn, the real danger is much lower.</div>":""),
+    foot:"This isn’t an official rating. It’s the Canadian Fire Weather Index, worked out from this place’s forecast, with the danger classes used by the EU’s global fire monitoring system. It was designed for forests and looks only at the weather, so it can’t see what’s growing here or how steep the land is, and it can miss fast grass fires. Your country’s own rating may use another scale. Check with your local fire authority for official warnings and fire bans.",
     backDi:backDi});
 }
