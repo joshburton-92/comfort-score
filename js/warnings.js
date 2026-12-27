@@ -53,13 +53,19 @@ function warnResolve(map,lat,lon){
   if(!st){var any=Object.keys(codes)[0]||(pts[0]&&pts[0].c);st=any?any.split("_")[0]:null;}
   return{codes:codes,towns:towns,st:st,types:types};
 }
+// Worked out once for each place, then remembered on this device: the boundary file is large
+var WARN_MEM="warn_places",WARN_LAST="warn_last";
+function warnMem(k){try{var o=JSON.parse(localStorage.getItem(k)||"null");return o&&o.v===WARN_MAP?o:null;}catch(e){return null;}}
 function warnArea(){
-  var key=warnKey();
+  var key=warnKey(),mem=warnMem(WARN_MEM);
+  if(!_warnHere[key]&&mem&&mem.p[key])_warnHere[key]=mem.p[key];
   if(_warnHere[key])return Promise.resolve(_warnHere[key]);
-  return(_warnMap?Promise.resolve(_warnMap):fetchJSONTimeout(WARN_MAP,20000)).then(function(m){
+  return(_warnMap?Promise.resolve(_warnMap):fetchJSONTimeout(WARN_MAP,60000)).then(function(m){
     if(!m||!m.a||!Object.keys(m.a).length)throw new Error("areas");
     _warnMap=m;
-    return _warnHere[key]=warnResolve(m,+key.split(",")[0],+key.split(",")[1]);
+    var here=_warnHere[key]=warnResolve(m,+key.split(",")[0],+key.split(",")[1]);
+    try{var o=warnMem(WARN_MEM)||{v:WARN_MAP,p:{}},ks=Object.keys(o.p);if(ks.length>=30)delete o.p[ks[0]];o.p[key]=here;localStorage.setItem(WARN_MEM,JSON.stringify(o));}catch(e){}
+    return here;
   });
 }
 
@@ -69,19 +75,30 @@ function warnLoad(fc,force){
   var w=_warn,key=warnKey(),age=Date.now()-w.at;
   if(w.busy&&w.key===key)return;
   if(!force&&w.key===key&&age<(w.err?WARN_RETRY:WARN_FRESH))return;
+  if(w.key!==key){w.tries=0;clearTimeout(w.tm);}
   w.busy=true;w.key=key;
   var list=age<WARN_FRESH&&w.list&&!w.err&&!force?Promise.resolve(null):fetchJSONTimeout(WARN_API,40000);
-  Promise.all([warnArea(),list]).then(function(r){
+  // The last list this device got, to go on with (it's shown with its time) if a new one can't be had
+  if(!w.list){var last=warnMem(WARN_LAST);if(last&&Date.now()-last.at<WARN_KEEP){w.list=last.w;w.checked=last.at;w.stale=true;}}
+  Promise.all([warnArea().catch(function(e){throw{part:"The boundary file",e:e};}),list.catch(function(e){throw{part:"The list of warnings",e:e};})]).then(function(r){
     if(_warn.key!==key)return;
     var d=r[1];
-    if(d){if(!d.ok||!Array.isArray(d.warnings)||!d.checked)throw new Error("list");w.list=d.warnings;w.checked=d.checked;w.stale=!!d.stale;w.part=!!d.partial;w.at=Date.now();}
-    w.err=false;
-  }).catch(function(){if(_warn.key===key){w.err=true;w.at=Date.now();}})
+    if(d){
+      if(!d.ok||!Array.isArray(d.warnings)||!d.checked)throw{part:"The list of warnings",e:new Error(d.error||"unexpected answer")};
+      w.list=d.warnings;w.checked=d.checked;w.stale=!!d.stale;w.part=!!d.partial;w.at=Date.now();
+      if(!w.part)try{localStorage.setItem(WARN_LAST,JSON.stringify({v:WARN_MAP,at:d.checked,w:d.warnings}));}catch(e){}
+    }
+    w.err=false;w.why="";
+  }).catch(function(x){if(_warn.key===key){w.err=true;w.at=Date.now();w.why=(x&&x.part||"The check")+" couldn’t be loaded ("+(x&&x.e?(x.e.name==="AbortError"?"it took too long":x.e.message||x.e):x&&x.message||"unknown reason")+").";}})
   .then(function(){
     if(_warn.key!==key)return;
+    // Not all there yet: try again by itself a few times before saying it couldn't check
+    var again=w.err||w.part||w.stale,wait=w.part&&!w.err?1500:[4000,10000,20000][w.tries||0];
+    w.more=again&&(w.tries||0)<(w.part&&!w.err?8:3);
+    if(w.more){w.tries=(w.tries||0)+1;clearTimeout(w.tm);w.tm=setTimeout(function(){if(_warn.key===key&&window._FC)warnLoad(window._FC,true);},wait);}
+    else w.tries=0;
     w.busy=false;
     if(typeof reRenderLive==="function"&&window._FC)reRenderLive();
-    if(w.part&&!w.err&&!(w.tries>4)){w.tries=(w.tries||0)+1;setTimeout(function(){warnLoad(window._FC,true);},1500);}else if(!w.part)w.tries=0;
     if(document.getElementById("warn-list"))showWarnings();
   });
 }
@@ -183,14 +200,15 @@ function warnEsc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){r
 function warnBox(){
   if(!warnIsAU(window._FC))return"";
   var n=warnNow(),w=_warn,btn=function(cls,inner){return"<button type='button' class='wn "+cls+"' onclick='showWarnings()'>"+inner+"</button>";};
-  if(!n)return w.err?btn("err","Couldn’t check for official warnings ›"):btn("ok","Checking for official warnings…");
+  if(!n)return w.err&&!w.more?btn("err","Couldn’t check for official warnings ›"):btn("ok","Checking for official warnings…");
   if(n.on.length){
     var seen={},names=n.on.filter(function(o){if(seen[o.name])return false;return seen[o.name]=1;}),red=n.on.some(function(o){return!o.minor;});
     return btn(red?"red":"calm","<span class='wn-h'>⚠️ Warnings<span class='wn-go'>›</span></span>"+names.map(function(o){return"<span class='wn-l'>"+warnEsc(o.name)+"</span>";}).join("")
-      +(w.err||w.stale?"<span class='wn-s'>As of "+warnWhen(w.checked)+". Couldn’t check since.</span>":""));
+      +((w.err||w.stale)&&!w.more?"<span class='wn-s'>As of "+warnWhen(w.checked)+". Couldn’t check since.</span>":""));
   }
+  if((w.err||w.stale||w.part)&&w.more)return btn("ok","Checking for official warnings…");
   if(w.err||w.stale)return btn("err","No warnings as of "+warnWhen(w.checked)+", but couldn’t check since ›");
-  if(w.part)return btn("ok","Checking for official warnings…");
+  if(w.part)return btn("err","Some warnings couldn’t be read. Tap to try again ›");
   if(n.unsure.length)return btn("err","A warning in your state couldn’t be matched to this place ›");
   return btn("ok","No current warnings ›");
 }
@@ -205,14 +223,14 @@ function warnPop(title,html){
 function warnCredit(){return"<div class='wn-foot'>Warnings are from the <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>Bureau of Meteorology</a>, © Commonwealth of Australia. They can take a few minutes to reach this app, so in an emergency go by the Bureau, ABC local radio and your emergency services. In a life-threatening emergency call 000.</div>";}
 function showWarnings(){
   var n=warnNow(),w=_warn,h="<div id='warn-list'>";
-  if(w.err&&!w.busy&&Date.now()-w.at>3000)warnLoad(window._FC,true);
-  if(!n)h+="<div class='wn-none'>"+(w.err&&!w.busy?"<b>Couldn’t check for warnings.</b> That doesn’t mean there aren’t any: look on the <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>Bureau’s warnings page</a>.":"Checking with the Bureau…")+"</div>";
+  if((w.err||w.part)&&!w.busy&&!w.more&&Date.now()-w.at>3000)warnLoad(window._FC,true);
+  if(!n)h+="<div class='wn-none'>"+(w.err&&!w.busy&&!w.more?"<b>Couldn’t check for warnings.</b> That doesn’t mean there aren’t any: look on the <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>Bureau’s warnings page</a>.<div class='wn-chk'>"+warnEsc(w.why||"")+"</div>":"Checking with the Bureau…")+"</div>";
   else{
     window._warnOn=n.on;
     if(!n.on.length)h+="<div class='wn-none'><b>No current warnings"+(w.err||w.stale?" as of "+warnWhen(w.checked)+", and couldn’t check since":n.unsure.length?" that name this place’s areas":" for this place")+".</b></div>";
     n.on.forEach(function(o,i){h+="<button type='button' class='wn-i"+(o.minor?" calm":"")+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(warnLabel(o))+"</b><small>"+(o.where.length?warnEsc(warnJoin(o.where)):"")+(o.w.to?(o.where.length?" · ":"")+"until "+warnWhen(o.w.to):"")+"</small></span><i>›</i></button>";});
     if(n.unsure.length)h+="<div class='wn-none'>Also current in your state, for areas this app can’t match to a place: "+warnEsc(warnJoin(n.unsure.map(warnName).filter(function(x,i,a){return a.indexOf(x)===i;})))+". <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>See the Bureau’s page</a>.</div>";
-    h+="<div class='wn-chk'>"+(w.err||w.stale?"Last checked ":"Checked ")+warnWhen(w.checked)+".</div>";
+    h+="<div class='wn-chk'>"+(w.err||w.stale?"Last checked ":"Checked ")+warnWhen(w.checked)+"."+(w.err&&w.why?" "+warnEsc(w.why):"")+"</div>";
   }
   warnPop("Warnings ⚠️",h+warnCredit()+"</div>");
 }
