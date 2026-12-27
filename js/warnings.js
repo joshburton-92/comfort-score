@@ -8,6 +8,7 @@
 // Rule for the whole file: "no warnings" is only ever shown after a successful check of both. Anything
 // else says it couldn't check.
 var WARN_API="/api/warnings",WARN_MAP="js/warning-areas.json?v=1";
+var WARN_HOME="https://comfortscore.joshburton.au";      // where the Workers are, whatever address the app was opened from
 var WARN_FRESH=5*60000,WARN_RETRY=60000,WARN_KEEP=3*3600000;
 var WARN_LINK="https://www.bom.gov.au/weather-and-climate/warnings-and-alerts";
 // How close to an area's edge still counts (km): the stored outlines are simplified, so lean towards including
@@ -77,7 +78,7 @@ function warnLoad(fc,force){
   if(!force&&w.key===key&&age<(w.err?WARN_RETRY:WARN_FRESH))return;
   if(w.key!==key){w.tries=0;clearTimeout(w.tm);}
   w.busy=true;w.key=key;
-  var list=age<WARN_FRESH&&w.list&&!w.err&&!force?Promise.resolve(null):fetchJSONTimeout(WARN_API,40000);
+  var list=age<WARN_FRESH&&w.list&&!w.err&&!force?Promise.resolve(null):warnFetch("",40000).then(function(t){try{return JSON.parse(t);}catch(e){throw new Error("the reply wasn’t a list of warnings");}});
   // The last list this device got, to go on with (it's shown with its time) if a new one can't be had
   if(!w.list){var last=warnMem(WARN_LAST);if(last&&Date.now()-last.at<WARN_KEEP){w.list=last.w;w.checked=last.at;w.stale=true;}}
   Promise.all([warnArea().catch(function(e){throw{part:"The boundary file",e:e};}),list.catch(function(e){throw{part:"The list of warnings",e:e};})]).then(function(r){
@@ -252,16 +253,33 @@ function warnView(o,from){
     +"<div id='warn-full'>"+show(got||own)+(got===undefined?"<div class='wn-chk'>Getting the full bulletin…</div>":"")+"</div>"
     +"<button type='button' class='wn-back' onclick='warnBack()'>‹ "+(from?warnEsc(warnLabel(from)):"All warnings")+"</button>"+warnCredit();
   window._warnOpen=k;warnPop(warnLabel(o),h);
-  if(got===undefined)fetchTextTimeout(WARN_API+"/text/"+x.id,20000).then(function(t){_warnTxt[k]=t;}).catch(function(){_warnTxt[k]=null;}).then(function(){
+  if(got===undefined)warnFetch("/text/"+x.id,20000).then(function(t){_warnTxt[k]=t;}).catch(function(){_warnTxt[k]=null;}).then(function(){
     var el=document.getElementById("warn-full");
     if(el&&window._warnOpen===k&&watch)document.getElementById("warn-relbox").innerHTML=warnRelBox(rel,_warnTxt[k]||own);
     if(el&&window._warnOpen===k)el.innerHTML=show(_warnTxt[k]||own)+(_warnTxt[k]?"":"<div class='wn-chk'>This is the Bureau’s summary. The full bulletin couldn’t be loaded.</div>");
     if(_warnTxt[k]===null)delete _warnTxt[k];
   });
 }
+// Ask the warnings Worker. The changing ?t= and no-store mean an old saved reply is never used. A copy of
+// the app opened from another address (a pages.dev one, say) has no Workers, so it asks the main address.
+function warnFetch(path,ms){
+  var q=WARN_API+path+"?t="+Math.floor(Date.now()/1000),here=location.origin===WARN_HOME;
+  return fetchTextTimeout((here?"":WARN_HOME)+q,ms).catch(function(e){
+    if(here||e.name==="AbortError")throw e;
+    return fetchTextTimeout(q,ms).catch(function(){throw e;});
+  });
+}
 function fetchTextTimeout(url,ms){
   var c=typeof AbortController==="function"?new AbortController():null,t=setTimeout(function(){if(c)c.abort();},ms);
-  return fetch(url,c?{signal:c.signal}:{}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.text();}).then(function(s){clearTimeout(t);if(!s.trim())throw new Error("empty");return s;},function(e){clearTimeout(t);throw e;});
+  var o={cache:"no-store"};if(c)o.signal=c.signal;
+  return fetch(url,o).then(function(r){
+    if(r.ok)return r.text();
+    var at="";try{at=((r.headers.get("cf-ray")||"").split("-")[1]||"");}catch(e){}      // which Cloudflare location answered
+    return r.text().catch(function(){return"";}).then(function(t){
+      var m="";try{m=JSON.parse(t).error||"";}catch(e){}
+      throw new Error("error "+r.status+" from "+(r.url||url).replace(/^https?:\/\//,"").replace(/\?.*$/,"")+(at?", "+at:"")+(m?": "+m:""));
+    });
+  }).then(function(s){clearTimeout(t);if(!s.trim())throw new Error("empty");return s;},function(e){clearTimeout(t);throw e;});
 }
 // The Bureau's plain text is broken into short lines for teleprinters. The words stay exactly as issued: this
 // only joins the broken lines, keeps bullets and headings apart, and lets tables scroll sideways.
