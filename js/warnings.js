@@ -105,6 +105,8 @@ function warnNow(){
     else if(!known&&mine)unsure.push(x);
   });
   var R={Extreme:4,Severe:3,Unknown:2.5,Moderate:2,Minor:1};
+  // Two of the same name from different offices (a river on the border, say): show who issued each
+  on.forEach(function(o){if(on.some(function(q){return q.name===o.name&&q.w.id!==o.w.id&&warnOffice(q.w)!==warnOffice(o.w);}))o.office=warnOffice(o.w);});
   on.sort(function(a,b){return a.minor-b.minor||(R[b.w.sev]||2)-(R[a.w.sev]||2)||(b.w.sent||0)-(a.w.sent||0);});
   return{on:on,unsure:unsure};
 }
@@ -117,6 +119,56 @@ function warnName(x){
   n=n.toLowerCase().replace(/^./,function(c){return c.toUpperCase();});
   return n;
 }
+// Which of the Bureau's offices issued it: the third letter of the ID
+function warnOffice(x){return{N:"NSW",V:"Victoria",Q:"Queensland",S:"SA",W:"WA",T:"Tasmania",D:"NT"}[x.id.charAt(2)]||"national";}
+function warnLabel(o){return o.name+(o.office?" ("+o.office+")":"");}
+
+// ── Flood warnings that a flood watch talks about ────────────────────────────
+function warnIsWatch(x){return x.ev==="Riverine Flood"&&/^flood watch\b/i.test(x.head);}
+// "Flood Watch for Bemm, Cann and Genoa Rivers" → ["Bemm","Cann","Genoa"]
+function warnRivers(head){
+  return head.replace(/^.*?\bfor\s+(?:parts of\s+)?(?:the\s+)?/i,"").split(/,|\band\b|&/).map(function(n){
+    return n.replace(/\b(?:upper|lower|middle|mid|north|south|east|west)\b/gi," ").replace(/\b(?:rivers?|creeks?|catchments?|basins?|coast(?:al)?|downstream|upstream|between|above|below|at|to|from|of|in)\b[\s\S]*$/i,"").replace(/\s+/g," ").trim();
+  }).filter(function(n){return n.length>2;});
+}
+function warnHasName(text,n){return new RegExp("(^|[^A-Za-z])"+n.replace(/[^A-Za-z ]/g,".")+"(?![A-Za-z])","i").test(text);}
+// Current flood warnings for the rivers in a watch, one per bulletin. The state has to agree as well as
+// the name, because some river names are used in more than one state.
+function warnRelated(x){
+  if(!warnIsWatch(x)||!_warn.list)return[];
+  var now=Date.now(),riv={},by={},out=[],n=warnNow(),st=function(w){return w.areas.map(function(c){return c.split("_")[0];});};
+  _warn.list.forEach(function(w){if(w.id===x.id)warnRivers(w.head).forEach(function(k){(riv[k]=riv[k]||[]).push.apply(riv[k],st(w));});});
+  _warn.list.forEach(function(w){
+    if(w.ev!=="Riverine Flood"||warnIsWatch(w)||(w.to&&w.to<=now))return;
+    var mine=warnRivers(w.head).filter(function(k){return riv[k]&&st(w).some(function(q){return riv[k].indexOf(q)>=0;});});
+    if(!mine.length)return;
+    var e=by[w.id];if(!e){e=by[w.id]={rivers:[],parts:[],w:w};out.push(e);}
+    mine.forEach(function(k){if(e.rivers.indexOf(k)<0)e.rivers.push(k);});e.parts.push(w);
+  });
+  return out.map(function(e){
+    var hit=n?n.on.filter(function(o){return o.w.id===e.w.id;})[0]:null;
+    return{rivers:e.rivers,o:hit||{w:e.w,where:[],name:warnName(e.w),minor:0,away:e.parts.map(function(w){return w.where.replace(/^[^:]{3,30}:\s*/,"");}).join("; ")},
+      says:((/^[\s\S]*?[.](?=\s|$)/.exec(e.w.desc)||[""])[0]).slice(0,200)};
+  });
+}
+// Make each "flood warning" in the watch tappable where the same paragraph names a river that has one
+function warnLinkMentions(html,rel){
+  if(!rel.length)return html;
+  return html.replace(/<p[^>]*>[\s\S]*?<\/p>/g,function(p){
+    var plain=p.replace(/<[^>]+>/g," "),hit=[];
+    if(!/flood warning/i.test(plain))return p;
+    rel.forEach(function(r,i){if(r.rivers.some(function(k){return warnHasName(plain,k);}))hit.push(i);});
+    if(!hit.length)return p;
+    return p.replace(/((?:minor|moderate|major|final) )?flood warnings?/ig,function(m){return"<button type='button' class='wn-in' onclick='"+(hit.length===1?"showRelated("+hit[0]+")":"warnToRelated()")+"'>"+m+"</button>";});
+  });
+}
+function warnRelBox(rel,text){
+  if(!rel.length)return/flood warnings? (?:is|are) current/i.test(text)?"<div class='wn-where'>It mentions a flood warning, but this app can’t find one that’s current for these rivers. It may have ended since the watch was issued.</div>":"";
+  return"<div id='warn-rel'><div class='wn-relh'>Flood warning"+(rel.length>1?"s":"")+" for rivers in this watch</div>"+rel.map(function(r,i){
+    return"<button type='button' class='wn-i"+(r.o.where.length?"":" away")+"' onclick='showRelated("+i+")'><span><b>"+warnEsc(r.o.name)+": "+warnEsc(warnJoin(r.rivers))+"</b><small>"+(r.says?warnEsc(r.says)+" ":"")+(r.o.where.length?"Covers this place.":"Doesn’t cover this place.")+"</small></span><i>›</i></button>";}).join("")+"</div>";
+}
+function warnToRelated(){var e=document.getElementById("warn-rel");if(e)e.scrollIntoView({block:"start",behavior:"smooth"});}
+function showRelated(i){var r=(window._warnRel||[])[i];if(r)warnView(r.o,window._warnShown);}
 function warnWhen(t){
   var tz=window._FC&&window._FC.timezone||undefined,d=new Date(t),D=function(v){return new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"}).format(v);};
   var h=new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"numeric",minute:"2-digit",hour12:true}).format(d).replace(/\s/g," ").toLowerCase(),a=D(d),n=D(new Date());
@@ -158,26 +210,34 @@ function showWarnings(){
   else{
     window._warnOn=n.on;
     if(!n.on.length)h+="<div class='wn-none'><b>No current warnings"+(w.err||w.stale?" as of "+warnWhen(w.checked)+", and couldn’t check since":n.unsure.length?" that name this place’s areas":" for this place")+".</b></div>";
-    n.on.forEach(function(o,i){h+="<button type='button' class='wn-i"+(o.minor?" calm":"")+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(o.name)+"</b><small>"+(o.where.length?warnEsc(warnJoin(o.where)):"")+(o.w.to?(o.where.length?" · ":"")+"until "+warnWhen(o.w.to):"")+"</small></span><i>›</i></button>";});
+    n.on.forEach(function(o,i){h+="<button type='button' class='wn-i"+(o.minor?" calm":"")+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(warnLabel(o))+"</b><small>"+(o.where.length?warnEsc(warnJoin(o.where)):"")+(o.w.to?(o.where.length?" · ":"")+"until "+warnWhen(o.w.to):"")+"</small></span><i>›</i></button>";});
     if(n.unsure.length)h+="<div class='wn-none'>Also current in your state, for areas this app can’t match to a place: "+warnEsc(warnJoin(n.unsure.map(warnName).filter(function(x,i,a){return a.indexOf(x)===i;})))+". <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>See the Bureau’s page</a>.</div>";
     h+="<div class='wn-chk'>"+(w.err||w.stale?"Last checked ":"Checked ")+warnWhen(w.checked)+".</div>";
   }
   warnPop("Warnings ⚠️",h+warnCredit()+"</div>");
 }
 function warnJoin(a){return a.length>3?a.slice(0,3).join(", ")+" and "+(a.length-3)+" more":a.length>1?a.slice(0,-1).join(", ")+" and "+a[a.length-1]:a[0]||"";}
-function showWarning(i){
-  var o=(window._warnOn||[])[i];if(!o)return showWarnings();
+function showWarning(i){var o=(window._warnOn||[])[i];if(!o)return showWarnings();warnView(o,null);}
+function warnBack(){var b=window._warnFrom;if(b)warnView(b,null);else showWarnings();}
+// from: the flood watch this was opened from, to go back to
+function warnView(o,from){
   var x=o.w,k=x.id+x.sent,own=[x.head+".",x.desc,x.inst].filter(Boolean).join("\n\n"),got=_warnTxt[k];
-  var h="<div class='wn-top"+(o.minor?" calm":"")+"'><b>"+warnEsc(o.name)+"</b>"
+  var watch=warnIsWatch(x),rel=watch?warnRelated(x):[],show=function(t){return warnLinkMentions(warnText(t),rel);};
+  window._warnShown=o;window._warnFrom=from||null;if(watch)window._warnRel=rel;
+  var h="<div class='wn-top"+(o.minor?" calm":"")+"'><b>"+warnEsc(warnLabel(o))+"</b>"
     +"<small>"+(x.sent?"Issued "+warnWhen(x.sent):"")+(x.from&&x.from>Date.now()?" · from "+warnWhen(x.from):"")+(x.to?" · until "+warnWhen(x.to):"")+"</small></div>"
     +(o.where.length?"<div class='wn-where'>This place is in: <b>"+warnEsc(o.where.join(", "))+"</b></div>":"")
-    +(x.ev==="Riverine Flood"?"<div class='wn-where'>It’s for rivers and creeks across that catchment, so it doesn’t mean this address will flood.</div>":"")
-    +"<div id='warn-full'>"+warnText(got||own)+(got===undefined?"<div class='wn-chk'>Getting the full bulletin…</div>":"")+"</div>"
-    +"<button type='button' class='wn-back' onclick='showWarnings()'>‹ All warnings</button>"+warnCredit();
-  window._warnOpen=k;warnPop(o.name,h);
+    +(o.away?"<div class='wn-where'>This one is for: <b>"+warnEsc(o.away)+"</b>. That doesn’t include this place.</div>":"")
+    +(watch?"<div class='wn-where'>A watch means flooding is possible. Any flood warning for this place would be listed separately.</div>":"")
+    +"<div id='warn-relbox'>"+(watch?warnRelBox(rel,got||own):"")+"</div>"
+    +(x.ev==="Riverine Flood"&&!watch&&!o.away?"<div class='wn-where'>It’s for rivers and creeks across that catchment, so it doesn’t mean this address will flood.</div>":"")
+    +"<div id='warn-full'>"+show(got||own)+(got===undefined?"<div class='wn-chk'>Getting the full bulletin…</div>":"")+"</div>"
+    +"<button type='button' class='wn-back' onclick='warnBack()'>‹ "+(from?warnEsc(warnLabel(from)):"All warnings")+"</button>"+warnCredit();
+  window._warnOpen=k;warnPop(warnLabel(o),h);
   if(got===undefined)fetchTextTimeout(WARN_API+"/text/"+x.id,20000).then(function(t){_warnTxt[k]=t;}).catch(function(){_warnTxt[k]=null;}).then(function(){
     var el=document.getElementById("warn-full");
-    if(el&&window._warnOpen===k)el.innerHTML=warnText(_warnTxt[k]||own)+(_warnTxt[k]?"":"<div class='wn-chk'>This is the Bureau’s summary. The full bulletin couldn’t be loaded.</div>");
+    if(el&&window._warnOpen===k&&watch)document.getElementById("warn-relbox").innerHTML=warnRelBox(rel,_warnTxt[k]||own);
+    if(el&&window._warnOpen===k)el.innerHTML=show(_warnTxt[k]||own)+(_warnTxt[k]?"":"<div class='wn-chk'>This is the Bureau’s summary. The full bulletin couldn’t be loaded.</div>");
     if(_warnTxt[k]===null)delete _warnTxt[k];
   });
 }

@@ -95,7 +95,10 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
 #warn-full .wn-b{position:relative;padding-left:15px;margin-bottom:5px}#warn-full .wn-b::before{content:"•";position:absolute;left:2px}
 #warn-full pre{font-size:11px;line-height:1.5;overflow-x:auto;margin:0 0 10px;padding:8px;border-radius:10px;background:var(--range-bg)}
 #warn-full a,.wn-foot a,.wn-none a{color:inherit;text-decoration:underline}
-.wn-back{font:inherit;font-size:13.5px;font-weight:800;min-height:44px;width:100%;margin-top:6px;border-radius:12px;border:1px solid var(--card-inner-border);background:var(--card-inner);color:var(--text);cursor:pointer}
+.wn-relh{font-size:13.5px;font-weight:800;color:var(--text);margin:2px 0 6px}#warn-rel{margin-bottom:12px}
+.wn-i.away{background:var(--range-bg);box-shadow:inset 0 0 0 1px rgba(127,160,180,.5);color:var(--text)}
+#warn-full .wn-in{display:inline;font:inherit;color:inherit;background:none;border:0;padding:4px 0;margin:-4px 0;text-decoration:underline;text-underline-offset:2px;text-align:left;cursor:pointer}
+.wn-back{font:inherit;font-size:13.5px;font-weight:800;min-height:44px;width:100%;margin-top:6px;border-radius:12px;border:1px solid rgba(127,160,180,.5);background:var(--range-bg);color:var(--text);cursor:pointer}
 .wn-foot{font-size:11.5px;font-weight:600;line-height:1.55;color:var(--text);opacity:.85;margin-top:12px;padding-top:10px;border-top:1px solid var(--divider)}
 /* Indoors: "Right now" switches and the panel under them */
 .ind-sws{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px;margin:6px 0 10px}
@@ -723,7 +726,7 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
 <script src="js/sync.js?v=5" defer></script>
 <script src="js/hazards.js?v=11" defer></script>
 <script src="js/fire.js?v=4" defer></script>
-<script src="js/warnings.js?v=2" defer></script>
+<script src="js/warnings.js?v=3" defer></script>
 <script src="js/app.js?v=11" defer></script>
 <script src="js/forecast.js?v=9" defer></script>
 <script src="js/climate.js?v=8" defer></script>
