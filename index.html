@@ -66,6 +66,9 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
 <link rel="stylesheet" href="app.css?v=18"/>
 <!-- Forecast map (js/fcmap.js). Kept here, after app.css, so the theme setting switches its dark block too -->
 <style>
+/* Fire danger colours as text: darker on light backgrounds, brighter on dark ones */
+:root{--fd-mod:#2c6410;--fd-high:#6a5200;--fd-ext:#8f3f00;--fd-red:#a61d0a;--fd-vext:#950f43;--fd-cat:#8e0806}
+@media(prefers-color-scheme:dark){:root{--fd-mod:#7ed04a;--fd-high:#ffdd39;--fd-ext:#ff9a3d;--fd-red:#ff8a75;--fd-vext:#ff8ab0;--fd-cat:#ff8a80}}
 /* Fire danger pop-up: the estimate and what's around home */
 .fire-est{margin-top:11px;padding:10px 12px;border-radius:12px;background:var(--range-bg);font-weight:600}
 .fire-est-h{font-size:15px;font-weight:800;margin-bottom:3px}.fire-est small{font-size:11px;font-weight:700;color:var(--text-muted)}
@@ -73,6 +76,27 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
 .fire-ch{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:5px}
 .fire-ch button{font:inherit;font-size:12.5px;font-weight:700;min-height:38px;padding:0 12px;border-radius:11px;border:1px solid rgba(35,128,174,.5);background:transparent;color:var(--text);cursor:pointer}
 .fire-ch button.on{background:#2380ae;border-color:#2380ae;color:#fff}
+/* Official warnings: the box on the main card, the list, and one warning in full */
+.wn{display:block;width:100%;box-sizing:border-box;font:inherit;text-align:left;cursor:pointer;margin:0 0 12px;border-radius:14px;border:1px solid var(--card-inner-border)}
+.wn.red{background:#b3201a;border-color:#8e1510;color:#fff;padding:11px 14px 12px}
+.wn.calm{background:rgba(190,130,20,.14);border-color:rgba(190,130,20,.6);color:var(--text);padding:11px 14px 12px}
+.wn.ok,.wn.err{background:transparent;color:var(--text);font-size:12.5px;font-weight:700;min-height:40px;padding:0 12px;text-align:center}
+.wn.ok{border-color:transparent;color:var(--text-sec)}.wn.err{border:1px dashed currentColor}
+.wn-h{display:flex;justify-content:space-between;font-size:12.5px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;margin-bottom:4px}
+.wn-go{font-size:20px;line-height:1}.wn-l{display:block;font-size:15.5px;font-weight:800;line-height:1.45}.wn-s{display:block;font-size:12px;font-weight:700;margin-top:4px}
+.wn-i{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;box-sizing:border-box;min-height:56px;margin-bottom:8px;padding:10px 13px;border:0;border-radius:14px;background:#b3201a;color:#fff;font:inherit;text-align:left;cursor:pointer}
+.wn-i b,.wn-top b{display:block;font-size:15px;font-weight:800;line-height:1.35}.wn-i small,.wn-top small{display:block;font-size:12px;font-weight:700;line-height:1.45}.wn-i i{font-style:normal;font-size:20px}
+.wn-top{padding:10px 13px;border-radius:14px;background:#b3201a;color:#fff;margin-bottom:10px}
+.wn-i.calm,.wn-top.calm{background:rgba(190,130,20,.14);box-shadow:inset 0 0 0 1px rgba(190,130,20,.6);color:var(--text)}
+.wn-none,.wn-where{font-size:13.5px;font-weight:600;line-height:1.55;color:var(--text);margin:2px 0 10px}
+.wn-chk{font-size:12px;font-weight:600;color:var(--text);opacity:.8;margin:4px 0}
+#warn-full{font-size:14px;font-weight:600;line-height:1.55;color:var(--text);overflow-wrap:anywhere}
+#warn-full p{margin:0 0 10px}#warn-full .wn-hd{font-weight:800;margin-bottom:4px}
+#warn-full .wn-b{position:relative;padding-left:15px;margin-bottom:5px}#warn-full .wn-b::before{content:"•";position:absolute;left:2px}
+#warn-full pre{font-size:11px;line-height:1.5;overflow-x:auto;margin:0 0 10px;padding:8px;border-radius:10px;background:var(--range-bg)}
+#warn-full a,.wn-foot a,.wn-none a{color:inherit;text-decoration:underline}
+.wn-back{font:inherit;font-size:13.5px;font-weight:800;min-height:44px;width:100%;margin-top:6px;border-radius:12px;border:1px solid var(--card-inner-border);background:var(--card-inner);color:var(--text);cursor:pointer}
+.wn-foot{font-size:11.5px;font-weight:600;line-height:1.55;color:var(--text);opacity:.85;margin-top:12px;padding-top:10px;border-top:1px solid var(--divider)}
 /* Indoors: "Right now" switches and the panel under them */
 .ind-sws{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px;margin:6px 0 10px}
 .ind-sw{display:flex;align-items:center;gap:9px;min-height:52px;padding:7px 11px;border-radius:14px;border:1px solid var(--card-inner-border);background:var(--card-inner);color:var(--text);font:inherit;text-align:left;cursor:pointer}
@@ -695,14 +719,15 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
   </div>
 </div>
 
-<script src="js/core.js?v=13" defer></script>
+<script src="js/core.js?v=14" defer></script>
 <script src="js/sync.js?v=5" defer></script>
-<script src="js/hazards.js?v=8" defer></script>
-<script src="js/fire.js?v=1" defer></script>
+<script src="js/hazards.js?v=11" defer></script>
+<script src="js/fire.js?v=4" defer></script>
+<script src="js/warnings.js?v=1" defer></script>
 <script src="js/app.js?v=11" defer></script>
-<script src="js/forecast.js?v=7" defer></script>
+<script src="js/forecast.js?v=9" defer></script>
 <script src="js/climate.js?v=8" defer></script>
-<script src="js/indoors.js?v=15" defer></script>
+<script src="js/indoors.js?v=16" defer></script>
 <script src="js/sky.js?v=4" defer></script>
 <script src="js/fcmap.js?v=2" defer></script>
 <script src="js/init.js?v=7" defer></script>

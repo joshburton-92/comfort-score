@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Comfort Score · warnings setup</title>
+<style>:root{color-scheme:light dark}body{font:16px/1.55 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:24px 18px}button,a.b{display:inline-block;font:inherit;font-weight:700;min-height:46px;padding:9px 20px;border:0;border-radius:12px;background:#2380ae;color:#fff;cursor:pointer;text-decoration:none;box-sizing:border-box}button:disabled{opacity:.5}li{margin:3px 0}#msg{font-weight:700;margin:16px 0}</style></head>
+<body><h1>Warnings setup</h1>
+<p>This gets the Bureau of Meteorology's own district, catchment and coast boundaries and turns them into one small file, so the app knows which warnings cover a place. You only do this once, and again if the Bureau redraws its districts.</p>
+<p><button id="go">Get the boundaries</button></p><ul id="log"></ul><p id="msg" role="status"></p><p id="dl"></p>
+<script>
+// The layers, and which code each one gives
+var LAYERS=[["IDM00001","forecast districts","PW"],["IDM00007","fire districts","FW"],["IDM00014","metropolitan areas","ME"],["IDM00017","flood warning catchments","RC"],["IDM00020","flood watch catchments","FL"],["IDM00003","coastal waters","MW"],["IDM00016","tsunami zones","TW"],["IDM00013","towns (for cyclones)","PT"]];
+var $=function(i){return document.getElementById(i);};
+async function unzip(buf){
+  var v=new DataView(buf),e=buf.byteLength-22,out={};
+  while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;
+  if(e<0)throw new Error("not a zip file");
+  var n=v.getUint16(e+10,true),p=v.getUint32(e+16,true);
+  for(var i=0;i<n;i++){
+    var how=v.getUint16(p+10,true),size=v.getUint32(p+20,true),nl=v.getUint16(p+28,true),off=v.getUint32(p+42,true);
+    var name=new TextDecoder().decode(new Uint8Array(buf,p+46,nl)),x=/\.(shp|dbf)$/i.exec(name);
+    if(x){
+      var s=off+30+v.getUint16(off+26,true)+v.getUint16(off+28,true),raw=new Uint8Array(buf,s,size);
+      out[x[1].toLowerCase()]=how===0?raw.slice().buffer:await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer();
+    }
+    p+=46+nl+v.getUint16(p+30,true)+v.getUint16(p+32,true);
+  }
+  if(!out.shp||!out.dbf)throw new Error("the zip has no boundary data in it");
+  return out;
+}
+function dbf(buf){
+  var v=new DataView(buf),n=v.getUint32(4,true),h=v.getUint16(8,true),len=v.getUint16(10,true),F=[],d=new TextDecoder("windows-1252"),o=1;
+  for(var p=32;p<h-1&&v.getUint8(p)!==13;p+=32){var nm=d.decode(new Uint8Array(buf,p,11)).replace(/\0[\s\S]*$/,""),l=v.getUint8(p+16);F.push([nm.toUpperCase(),o,l]);o+=l;}
+  var R=[];for(var i=0;i<n;i++){var r={};F.forEach(function(f){r[f[0]]=d.decode(new Uint8Array(buf,h+i*len+f[1],f[2])).replace(/\0/g,"").trim();});R.push(r);}
+  return R;
+}
+function shp(buf){
+  var v=new DataView(buf),p=100,S=[];
+  while(p+8<=buf.byteLength){
+    var len=v.getInt32(p+4)*2,q=p+8,t=v.getInt32(q,true);
+    if(t===1||t===11||t===21)S.push({pt:[v.getFloat64(q+4,true),v.getFloat64(q+12,true)]});
+    else if(t===5||t===15||t===25){
+      var np=v.getInt32(q+36,true),nn=v.getInt32(q+40,true),st=[],rings=[];
+      for(var i=0;i<np;i++)st.push(v.getInt32(q+44+4*i,true));st.push(nn);
+      var b=q+44+4*np;
+      for(i=0;i<np;i++){var m=st[i+1]-st[i],r=new Float64Array(m*2);for(var j=0;j<m*2;j++)r[j]=v.getFloat64(b+st[i]*16+j*8,true);rings.push(r);}
+      S.push({rings:rings});
+    }else S.push({});
+    p+=8+len;
+  }
+  return S;
+}
+// Fewer points, never more than tol degrees (about 250 m) from the real line
+function thin(r,tol){
+  var n=r.length/2,a=[0],i,j;
+  for(i=1;i<n;i++){j=a[a.length-1];var dx=r[2*i]-r[2*j],dy=r[2*i+1]-r[2*j+1];if(dx*dx+dy*dy>tol*tol/16||i===n-1)a.push(i);}
+  var far=0,fd=-1;for(i=0;i<a.length;i++){dx=r[2*a[i]]-r[0];dy=r[2*a[i]+1]-r[1];if(dx*dx+dy*dy>fd){fd=dx*dx+dy*dy;far=i;}}
+  var keep=new Uint8Array(a.length),st=[[0,far],[far,a.length-1]];keep[0]=keep[far]=keep[a.length-1]=1;
+  while(st.length){var s=st.pop(),A=s[0],B=s[1],ax=r[2*a[A]],ay=r[2*a[A]+1],ex=r[2*a[B]]-ax,ey=r[2*a[B]+1]-ay,L=ex*ex+ey*ey,w=-1,wd=tol*tol;
+    for(i=A+1;i<B;i++){var px=r[2*a[i]]-ax,py=r[2*a[i]+1]-ay,u=L?Math.max(0,Math.min(1,(px*ex+py*ey)/L)):0;dx=px-u*ex;dy=py-u*ey;var dd=dx*dx+dy*dy;if(dd>wd){wd=dd;w=i;}}
+    if(w>=0){keep[w]=1;st.push([A,w],[w,B]);}}
+  var o=[];for(i=0;i<a.length;i++)if(keep[i])o.push(Math.round(r[2*a[i]]*1000),Math.round(r[2*a[i]+1]*1000));
+  return o;
+}
+function area(o){var s=0;for(var i=0,j=o.length-2;i<o.length;j=i,i+=2)s+=o[j]*o[i+1]-o[i]*o[j+1];return Math.abs(s/2);}
+function steps(o){var r=[o[0],o[1]];for(var i=2;i<o.length;i+=2){var x=o[i]-o[i-2],y=o[i+1]-o[i-1];if(x||y)r.push(x,y);}return r;}
+function build(all){
+  var A={},P={},count={};
+  all.forEach(function(L){
+    var t=L.t,n=0;
+    L.rec.forEach(function(r,i){
+      var s=L.shp[i]||{},name=r.DIST_NAME||r.PT_NAME||r.NAME||"";
+      if(t==="PT"){
+        var c=/_PT\d+$/.test(r.AAC||"")?r.AAC:r.STATE_CODE&&r.PT_NO?r.STATE_CODE+"_PT"+String(parseInt(r.PT_NO.replace(/^.*PT/,""),10)).padStart(3,"0"):null;
+        var lat=s.pt?s.pt[1]:parseFloat(r.LAT||r.LATITUDE),lon=s.pt?s.pt[0]:parseFloat(r.LON||r.LONGITUDE);
+        if(c&&isFinite(lat)&&isFinite(lon)){P[c]=[name,Math.round(lat*1000),Math.round(lon*1000)];n++;}
+        return;
+      }
+      var code=r.AAC;if(!s.rings||!new RegExp("^[A-Z]{2,3}_"+t+"\\d+$").test(code||""))return;
+      var rs=s.rings.map(function(x){return thin(x,0.0025);}).filter(function(o){return o.length>=6;});
+      var big=Math.max.apply(null,rs.map(area));
+      rs=rs.filter(function(o){return area(o)>=20||area(o)===big;});       // leave out specks under about 0.2 km²
+      if(!rs.length)return;
+      var a=A[code]||(A[code]=[name,[],[1e9,1e9,-1e9,-1e9]]),b=a[2];
+      rs.forEach(function(o){for(var k=0;k<o.length;k+=2){b[0]=Math.min(b[0],o[k]);b[1]=Math.min(b[1],o[k+1]);b[2]=Math.max(b[2],o[k]);b[3]=Math.max(b[3],o[k+1]);}a[1].push(steps(o));});n++;
+    });
+    count[t]=n;
+  });
+  return{o:{v:1,made:new Date().toISOString().slice(0,10),source:"Boundaries from the Bureau of Meteorology, simplified. © Commonwealth of Australia",a:A,p:P},count:count};
+}
+$("go").onclick=async function(){
+  $("go").disabled=true;$("log").innerHTML="";$("msg").textContent="Working. It takes a minute or two.";$("dl").innerHTML="";
+  try{
+    var all=[],soft=[];
+    for(var L of LAYERS){
+      var li=document.createElement("li");li.textContent=L[1]+"…";$("log").appendChild(li);
+      try{
+        var r,z;for(var k=0;k<3;k++){r=await fetch("/api/warnings/map/"+L[0]);if(r.ok)break;await new Promise(function(f){setTimeout(f,2000);});}
+        if(!r.ok){var j=await r.json().catch(function(){return{};});throw new Error(j.error||"error "+r.status);}
+        z=await unzip(await r.arrayBuffer());
+        var one={t:L[2],rec:dbf(z.dbf),shp:shp(z.shp)},n=build([one]).count[L[2]];
+        if(!n)throw new Error("no areas could be read");
+        all.push(one);li.textContent="✓ "+L[1]+": "+n;
+      }catch(e){
+        li.textContent="✗ "+L[1]+": "+e.message;
+        // Without these the app would miss warnings. The other two only affect tsunami and cyclone matching, and the app says when it can't match one.
+        if(L[2]!=="TW"&&L[2]!=="PT")throw new Error("Couldn't get the "+L[1]+" ("+e.message+"). Nothing was made. Try again in a few minutes.");
+        soft.push(L[1]);
+      }
+      await new Promise(function(f){setTimeout(f,30);});
+    }
+    var B=build(all),txt=JSON.stringify(B.o),url=URL.createObjectURL(new Blob([txt],{type:"application/json"}));
+    window._made=B.o;
+    $("msg").textContent="Done, "+(txt.length/1048576).toFixed(1)+" MB"+(soft.length?", but without "+soft.join(" and ")+". You can use it and run this again later.":".");
+    $("dl").innerHTML="<a class='b' download='warning-areas.json' href='"+url+"'>Download warning-areas.json</a><br><br>Then upload it to the <b>js</b> folder on GitHub, as <b>warning-areas.json</b>, and purge the Cloudflare cache.";
+  }catch(e){$("msg").textContent=e.message;}
+  $("go").disabled=false;
+};
+</script></body></html>
