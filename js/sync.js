@@ -12,7 +12,10 @@
 var SYNC_ALLOW=/^(default_loc|wu_api_key|sliders_locked|sleep_(on|from|to|tlo|thi)|pref_(tlo|thi|rain)|liv_prefs(_v3)?|liv_sort|comfort_(unit|theme|stars|settings|onboarded|liv_feature_v1|set_hint)|indoor_rooms|indoor_deleted|sky_bortle)$/;
 var SYNC_SKIP={test:function(k){return !SYNC_ALLOW.test(k);}};
 var SYNC_MAXV=200000;
-var SYNC_URL="/api/sync",_syncApplying=false,_syncTimer=null,_syncBusy=false,_syncErr=null;
+// The Workers only exist at the main address. A copy of the app opened from another one (a pages.dev address,
+// say) keeps its own separate settings and readings, and syncs through the main address.
+var SYNC_HOME="https://comfortscore.joshburton.au",SYNC_AWAY=location.origin!==SYNC_HOME;
+var SYNC_URL=(SYNC_AWAY?SYNC_HOME:"")+"/api/sync",_syncApplying=false,_syncTimer=null,_syncBusy=false,_syncErr=null;
 function syncCode(){try{return localStorage.getItem("sync_code")||"";}catch(e){return"";}}
 function syncMeta(){try{return JSON.parse(localStorage.getItem("sync_meta")||"{}")||{};}catch(e){return{};}}
 var _syncSet=Storage.prototype.setItem,_syncRemove=Storage.prototype.removeItem;
@@ -36,7 +39,7 @@ function syncFlush(){
   for(var k in meta){if(SYNC_SKIP.test(k)||meta[k]<=since)continue;var fv=localStorage.getItem(k);if(fv&&fv.length>SYNC_MAXV)continue;changes[k]={v:fv,t:meta[k]};n++;}
   if(!n)return;
   var body=JSON.stringify({code:code,changes:changes});
-  if(body.length<60000)try{fetch(SYNC_URL,{method:"POST",keepalive:true,headers:{"content-type":"application/json"},body:body});}catch(e){}
+  if(body.length<60000)try{fetch(SYNC_URL,{method:"POST",keepalive:true,headers:{"content-type":"text/plain"},body:body});}catch(e){}
 }
 function syncKeys(){var o=[];for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(!SYNC_SKIP.test(k))o.push(k);}return o;}
 // Combine two copies of the Indoors rooms. Rooms are matched by id, or by the same name and type
@@ -80,10 +83,10 @@ function syncNow(all){
     var cv=localStorage.getItem(k);if(meta[k]>top)top=meta[k];if(cv&&cv.length>SYNC_MAXV)continue;
     changes[k]={v:cv,t:meta[k]};
   }
-  return fetch(SYNC_URL,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({code:code,changes:changes})})
+  return fetch(SYNC_URL,{method:"POST",headers:{"content-type":"text/plain"},body:JSON.stringify({code:code,changes:changes})})
   .then(function(r){return r.text().then(function(t){
     var j=null;try{j=JSON.parse(t);}catch(e){}
-    if(!j)throw new Error("the sync server sent an unexpected reply (HTTP "+r.status+(/1102|exceeded/i.test(t)?", over its time limit":/1101|threw/i.test(t)?", it hit an error":"")+")");
+    if(!j)throw new Error("the sync server sent an unexpected reply (HTTP "+r.status+" from "+String(r.url||SYNC_URL).replace(/^https?:\/\//,"").split("/")[0]+(/1102|exceeded/i.test(t)?", over its time limit":/1101|threw/i.test(t)?", it hit an error":"")+")");
     if(!r.ok||j.error)throw new Error(j.error||("HTTP "+r.status));
     return j;});})
   .then(function(j){
@@ -198,19 +201,28 @@ function syncShare(){
   if(navigator.share)navigator.share({title:"Comfort Score sync code",text:c}).catch(function(){});
   else if(navigator.clipboard)navigator.clipboard.writeText(c).then(function(){showToast("Sync code copied");});
 }
+// Opened from somewhere other than the main address: say so, and how to move over without losing anything
+function syncAwayNote(code){
+  if(!SYNC_AWAY)return"";
+  var ok=code&&!_syncErr&&localStorage.getItem("sync_at");
+  return"<div class='bk-note' style='padding:10px 12px;border-radius:12px;border:1px solid rgba(190,130,20,.6);background:rgba(190,130,20,.12)'><b>This copy isn’t at the main address.</b> It’s running from "+indEscS(location.host)+", and has its own settings and readings. "
+    +(ok?"They’re now in the shared copy. To move over, open "+SYNC_HOME.slice(8)+" in your browser, join there with this code, check your readings are there, then add that one to your home screen."
+    :code?"Wait until it has synced before moving to "+SYNC_HOME.slice(8)+", or readings saved only here would be left behind."
+    :"Before moving to "+SYNC_HOME.slice(8)+", sync this copy or save a backup, or readings saved only here would be left behind.")+"</div>";
+}
 function syncAgo(t){var s=Math.round((Date.now()-t)/1000);return s<60?"just now":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" h ago":Math.round(s/86400)+" days ago";}
 function syncCardRender(showCode){
   var el=document.getElementById("sync-body");if(!el)return;
   var c=syncCode();
   if(!c){
-    el.innerHTML="<div class='bk-note'>Keep your settings the same on your phone and computer: preferences, liveability, saved places and home, your Weather Underground key, and Indoors rooms and readings. Start on the device whose settings you want to keep, then join from the other with the code it shows.</div>"
+    el.innerHTML=syncAwayNote(c)+"<div class='bk-note'>Keep your settings the same on your phone and computer: preferences, liveability, saved places and home, your Weather Underground key, and Indoors rooms and readings. Start on the device whose settings you want to keep, then join from the other with the code it shows.</div>"
       +"<div class='bk-btns'><button class='btn btn-p' onclick='syncStart()'>Start syncing</button><button class='btn' onclick='document.getElementById(\"sync-join\").style.display=\"block\";document.getElementById(\"sync-join-code\").focus()'>Join with a code</button></div>"
       +"<div id='sync-join' style='display:none'><input id='sync-join-code' class='bk-text' style='font-size:15px;letter-spacing:0.05em' placeholder='XXXX-XXXX-XXXX-XXXX-XXXX' autocomplete='off' autocorrect='off' autocapitalize='characters' spellcheck='false'/>"
       +"<button class='btn btn-p' style='width:100%' onclick='syncJoin()'>Join</button><div class='bk-note' style='margin-top:8px'>Joining replaces this device’s settings with the shared ones.</div></div>";
     return;
   }
   var at=+(localStorage.getItem("sync_at")||0);
-  el.innerHTML="<div class='bk-note'><b>Sync is on.</b> "+(_syncErr?"<span style='color:#c03020'>Last try failed ("+indEscS(_syncErr)+") — it will try again.</span>":at?"Last synced "+syncAgo(at)+".":"Syncing…")
+  el.innerHTML=syncAwayNote(c)+"<div class='bk-note'><b>Sync is on.</b> "+(_syncErr?"<span style='color:#c03020'>Last try failed ("+indEscS(_syncErr)+") — it will try again.</span>":at?"Last synced "+syncAgo(at)+".":"Syncing…")
     +" Changes go to your other devices within a few seconds, and arrive when the app is opened there.</div>"
     +"<div class='sync-code' id='sync-code'"+(showCode?"":" style='display:none'")+">"+c+"</div>"
     +"<div class='bk-btns'><button class='btn' onclick='document.getElementById(\"sync-code\").style.display=\"block\";syncShare()'>Show code</button><button class='btn' onclick='syncNow().then(syncReloadIfChanged)'>Sync now</button></div>"
