@@ -60,6 +60,10 @@ function syncMergeRooms(newer,older){
       if(al.length)r.alias=al;
       var seen={},all=(r.readings||[]).concat(o.readings||[]).filter(function(x){if(seen[x.t])return false;seen[x.t]=1;return true;});
       all.sort(function(x,y){return x.t-y.t;});r.readings=all.slice(-200);
+      // Windows, aircon and heating switches: the newest version of each, from both
+      var ev={};(o.events||[]).concat(r.events||[]).forEach(function(e){var p=ev[e.id];if(!p||e.m>p.m)ev[e.id]=e;});
+      var evs=Object.keys(ev).map(function(k){return ev[k];}).sort(function(x,y){return x.t-y.t||(x.id<y.id?-1:1);});
+      if(evs.length)r.events=evs.slice(-250);
     });
     return JSON.stringify(out);
   }catch(e){return newer;}
@@ -129,7 +133,7 @@ function syncReloadIfChanged(changed){
     // Redraw Indoors with the new readings, unless a room is being edited or a reading typed
     var ttl=document.getElementById("pop-ttl"),t=document.getElementById("ind-t");
     if(pop.classList.contains("open")&&ttl&&/Indoors/.test(ttl.textContent)&&document.querySelector(".ind-tabs")
-      &&!document.getElementById("ind-face")&&!(t&&(t.value||document.activeElement===t))&&typeof indRender==="function")
+      &&!document.getElementById("ind-face")&&!(t&&t.value)&&!(document.getElementById("ind-qt")||{}).value&&!/^(INPUT|SELECT)$/.test((document.activeElement||{}).tagName||"")&&typeof indRender==="function")
       try{indRender();}catch(e){}
     return;
   }
