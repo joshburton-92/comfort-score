@@ -119,7 +119,7 @@ function warnNow(){
       else if(/_FA001$/.test(c)&&st===here.st)hit.push("the whole state");
       if(here.types[t]&&t!=="PT"||t==="PT"&&here.types.PT||t==="RS"||/_FA001$/.test(c))known=true;     // RS: one river gauge, always listed with its catchment
     });
-    if(hit.length)on.push({w:x,where:hit.filter(function(n,i){return n&&hit.indexOf(n)===i;}),name:warnName(x),minor:warnMinor(x)});
+    if(hit.length)on.push({w:x,where:hit.filter(function(n,i){return n&&hit.indexOf(n)===i;}),name:warnName(x)+warnFor(x,hit),minor:warnMinor(x)});
     else if(!known&&mine)unsure.push(x);
   });
   var R={Extreme:4,Severe:3,Unknown:2.5,Moderate:2,Minor:1};
@@ -187,6 +187,33 @@ function warnRelBox(rel,text){
 }
 function warnToRelated(){var e=document.getElementById("warn-rel");if(e)e.scrollIntoView({block:"start",behavior:"smooth"});}
 function showRelated(i){var r=(window._warnRel||[])[i];if(r)warnView(r.o,window._warnShown);}
+// What a severe weather or thunderstorm warning is for: " for damaging winds and heavy rainfall". Taken from the
+// Bureau's own description, and only from the paragraphs about this place's districts where it treats them
+// separately. If the wording isn't recognised it adds nothing, and the name stays as it was.
+function warnFor(x,areas){
+  if(!/^(Weather|Thunderstorm)$/.test(x.ev))return"";
+  var ps=String(x.desc||"").split(/\n\s*\n/),mine=ps.filter(function(q){return(areas||[]).some(function(a){return a&&q.toLowerCase().indexOf(a.toLowerCase())>=0;});});
+  // Leave out sentences about what's over, or what has already been recorded
+  var t=(mine.length?mine:ps).join(" ").replace(/\s+/g," ").replace(/([a-z)][.])\s/g,"$1\n").split("\n").filter(function(q){return!/no longer|not expected|has (?:now )?(?:eased|contracted|moved)|have (?:now )?(?:eased|contracted|moved)|(?:was|were|been) (?:recorded|reported|observed)/i.test(q);}).join(" ").toLowerCase();
+  var o=[],dir="(?:[ ,]+(?:locally|possibly|peak|and|to|or|(?:north|south|east|west|-)+(?:erly)?))*[ ,]+",at=function(re,name){var m=re.exec(t);if(m)o.push([m.index,typeof name==="function"?name(m[0]):name]);};
+  at(new RegExp("\\b(?:damaging|destructive)(?:"+dir+"destructive)?"+dir+"(?:winds?|gusts)\\b"),function(){
+    var de=new RegExp("destructive"+dir+"(?:winds?|gusts)").test(t),loc=/locally destructive/.test(t);
+    return de?(loc?"damaging, locally destructive winds":"destructive winds"):"damaging winds";});
+  at(/\b(?:large|giant)\b[^.]{0,18}\bhail(?:stones)?\b/,function(){return/possibly giant hail/.test(t)?"large, possibly giant hail":/giant hail/.test(t)?"giant hail":"large hail";});
+  at(/\b(?:heavy|intense)(?: (?:to|and|or|locally|heavy|intense))* rain(?:fall)?\b/,function(){return/\bintense rain/.test(t)?(/locally intense/.test(t)?"heavy, locally intense rainfall":"intense rainfall"):"heavy rainfall";});
+  at(/\btornado(?:es)?\b/,"tornadoes");
+  at(/\bblizzards?\b/,"blizzards");
+  at(/\bheavy snow(?:fall)?\b/,"heavy snow");
+  at(/\bdamaging surf\b/,"damaging surf");
+  at(/\babnormally high (?:tides?|seas?)\b/,"abnormally high tides");
+  at(/\bstorm (?:surge|tide)\b/,"a storm tide");
+  if(!o.some(function(q){return/rainfall/.test(q[1]);}))at(/\bflash flooding\b/,"flash flooding");
+  o=o.sort(function(a,b){return a[0]-b[0];}).map(function(q){return q[1];});
+  if(!o.length)return"";
+  // Commas inside a name would muddle a list of several
+  if(o.length>1)o=o.map(function(q){return q.replace(/^damaging, locally destructive/,"damaging to destructive").replace(/^large, possibly giant/,"large to giant").replace(/^heavy, locally intense/,"heavy to intense");});
+  return" for "+(o.length>1?o.slice(0,-1).join(", ")+" and "+o[o.length-1]:o[0]);
+}
 function warnWhen(t){
   var tz=window._FC&&window._FC.timezone||undefined,d=new Date(t),D=function(v){return new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"}).format(v);};
   var h=new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"numeric",minute:"2-digit",hour12:true}).format(d).replace(/\s/g," ").toLowerCase(),a=D(d),n=D(new Date());
