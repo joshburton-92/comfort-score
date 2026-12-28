@@ -1,4 +1,5 @@
-// Comfort Score · warnings.js — official Bureau of Meteorology warnings (Australia)
+// Comfort Score · warnings.js — official warnings: the box, the pop-ups, and the Bureau of Meteorology (Australia)
+// Other countries add themselves to WARN_SRC from their own file (warnings-us.js).
 // Loaded by index.html after fire.js (classic script, deferred). All names are global.
 //
 // /api/warnings (the comfortscore-warnings Worker) gives every current warning in Australia with the
@@ -17,6 +18,14 @@ var WARN_NEAR={PW:0.5,FW:0.5,ME:0.5,RC:0.5,FL:0.5,MW:3,TW:3};
 var WARN_MINOR=/^(Sheep Grazier Warning|Exposure|Frost|Hazardous Road Conditions|Wind)$/;
 var _warn={list:null,at:0,checked:0,busy:false,err:false,stale:false},_warnMap=null,_warnHere={},_warnTxt={};
 
+// Where warnings come from, by country. st: what's been fetched so far. is: whether a forecast's place is covered.
+// A country other than Australia also has get(key) (fetch its list), now(st) (what's current here) and text(x).
+var WARN_SRC={au:{st:_warn,is:warnIsAU,link:WARN_LINK,page:"Bureau’s warnings page",who:"the Bureau",
+  credit:"Warnings are from the <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>Bureau of Meteorology</a>, © Commonwealth of Australia. They can take a few minutes to reach this app, so in an emergency go by the Bureau, ABC local radio and your emergency services. In a life-threatening emergency call 000."}};
+function warnSrc(fc){
+  if(fc)for(var k in WARN_SRC)if(WARN_SRC[k].is(fc)){_warn=WARN_SRC[k].st;return WARN_SRC[k];}
+  return null;
+}
 function warnIsAU(fc){return!!fc&&/^Australia\//.test(fc.timezone||"");}
 function warnKey(){return window._currentLat==null?"":(+window._currentLat).toFixed(3)+","+(+window._currentLon).toFixed(3);}
 
@@ -72,31 +81,31 @@ function warnArea(){
 
 // ── Checking ─────────────────────────────────────────────────────────────────
 function warnLoad(fc,force){
-  if(!warnIsAU(fc)||!warnKey())return;
+  var src=warnSrc(fc);if(!src||!warnKey())return;
   var w=_warn,key=warnKey(),age=Date.now()-w.at;
   if(w.busy&&w.key===key)return;
   if(!force&&w.key===key&&age<(w.err?WARN_RETRY:WARN_FRESH))return;
-  if(w.key!==key){w.tries=0;clearTimeout(w.tm);}
+  if(w.key!==key){w.tries=0;clearTimeout(w.tm);if(src.get)w.list=null;}       // another country’s list is for one place only
   w.busy=true;w.key=key;
-  var list=age<WARN_FRESH&&w.list&&!w.err&&!force?Promise.resolve(null):warnFetch("",40000).then(function(t){try{return JSON.parse(t);}catch(e){throw new Error("the reply wasn’t a list of warnings");}});
+  var list=src.get?src.get(key).then(function(a){return{ok:true,checked:Date.now(),warnings:a};}):age<WARN_FRESH&&w.list&&!w.err&&!force?Promise.resolve(null):warnFetch("",40000).then(function(t){try{return JSON.parse(t);}catch(e){throw new Error("the reply wasn’t a list of warnings");}});
   // The last list this device got, to go on with (it's shown with its time) if a new one can't be had
-  if(!w.list){var last=warnMem(WARN_LAST);if(last&&Date.now()-last.at<WARN_KEEP){w.list=last.w;w.checked=last.at;w.stale=true;}}
-  Promise.all([warnArea().catch(function(e){throw{part:"The boundary file",e:e};}),list.catch(function(e){throw{part:"The list of warnings",e:e};})]).then(function(r){
-    if(_warn.key!==key)return;
+  if(!src.get&&!w.list){var last=warnMem(WARN_LAST);if(last&&Date.now()-last.at<WARN_KEEP){w.list=last.w;w.checked=last.at;w.stale=true;}}
+  Promise.all([src.get?null:warnArea().catch(function(e){throw{part:"The boundary file",e:e};}),list.catch(function(e){throw{part:"The list of warnings",e:e};})]).then(function(r){
+    if(w.key!==key)return;
     var d=r[1];
     if(d){
       if(!d.ok||!Array.isArray(d.warnings)||!d.checked)throw{part:"The list of warnings",e:new Error(d.error||"unexpected answer")};
       w.list=d.warnings;w.checked=d.checked;w.stale=!!d.stale;w.part=!!d.partial;w.at=Date.now();
-      if(!w.part)try{localStorage.setItem(WARN_LAST,JSON.stringify({v:WARN_MAP,at:d.checked,w:d.warnings}));}catch(e){}
+      if(!w.part&&!src.get)try{localStorage.setItem(WARN_LAST,JSON.stringify({v:WARN_MAP,at:d.checked,w:d.warnings}));}catch(e){}
     }
     w.err=false;w.why="";
-  }).catch(function(x){if(_warn.key===key){w.err=true;w.at=Date.now();w.why=(x&&x.part||"The check")+" couldn’t be loaded ("+(x&&x.e?(x.e.name==="AbortError"?"it took too long":x.e.message||x.e):x&&x.message||"unknown reason")+").";}})
+  }).catch(function(x){if(w.key===key){w.err=true;w.at=Date.now();w.why=(x&&x.part||"The check")+" couldn’t be loaded ("+(x&&x.e?(x.e.name==="AbortError"?"it took too long":x.e.message||x.e):x&&x.message||"unknown reason")+").";}})
   .then(function(){
-    if(_warn.key!==key)return;
+    if(w.key!==key)return;
     // Not all there yet: try again by itself a few times before saying it couldn't check
     var again=w.err||w.part||w.stale,wait=w.part&&!w.err?1500:[4000,10000,20000][w.tries||0];
     w.more=again&&(w.tries||0)<(w.part&&!w.err?8:3);
-    if(w.more){w.tries=(w.tries||0)+1;clearTimeout(w.tm);w.tm=setTimeout(function(){if(_warn.key===key&&window._FC)warnLoad(window._FC,true);},wait);}
+    if(w.more){w.tries=(w.tries||0)+1;clearTimeout(w.tm);w.tm=setTimeout(function(){if(_warn===w&&w.key===key&&window._FC)warnLoad(window._FC,true);},wait);}
     else w.tries=0;
     w.busy=false;
     if(typeof reRenderLive==="function"&&window._FC)reRenderLive();
@@ -105,7 +114,8 @@ function warnLoad(fc,force){
 }
 // null: not known (still checking, or it couldn't check)
 function warnNow(){
-  var w=_warn,here=_warnHere[warnKey()];
+  var src=warnSrc(window._FC),w=_warn,here=_warnHere[warnKey()];
+  if(src&&src.get)return!w.list||w.key!==warnKey()||Date.now()-w.checked>WARN_KEEP?null:src.now(w);
   if(!w.list||!here||Date.now()-w.checked>WARN_KEEP)return null;
   var now=Date.now(),on=[],unsure=[];
   w.list.forEach(function(x){
@@ -228,12 +238,20 @@ function warnEsc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){r
 
 // ── The box at the top of the main card ──────────────────────────────────────
 function warnBox(){
-  if(!warnIsAU(window._FC))return"";
+  var src=warnSrc(window._FC);if(!src)return"";
   var n=warnNow(),w=_warn,btn=function(cls,inner){return"<button type='button' class='wn "+cls+"' onclick='showWarnings()'>"+inner+"</button>";};
   if(!n)return w.err&&!w.more?btn("err","Couldn’t check for official warnings ›"):btn("ok","Checking for official warnings…");
   if(n.on.length){
     var seen={},names=n.on.filter(function(o){if(seen[o.name])return false;return seen[o.name]=1;}),red=n.on.some(function(o){return!o.minor;});
-    return btn(red?"red":"calm","<span class='wn-h'>⚠️ Warnings<span class='wn-go'>›</span></span>"+names.map(function(o){return"<span class='wn-l'>"+warnEsc(o.name)+"</span>";}).join("")
+    // Other countries issue a lot of advisories: beside a real warning they're only counted here, and listed in the pop-up
+    var more="";
+    if(src.get){
+      var big=red?names.filter(function(o){return!o.minor;}):names,left=names.length-big.length;
+      if(big.length>4){left+=big.length-4;more="<span class='wn-s'>and "+left+" more</span>";big=big.slice(0,4);}
+      else if(left)more="<span class='wn-s'>and "+left+" less serious</span>";
+      names=big;
+    }
+    return btn(red?"red":"calm","<span class='wn-h'>⚠️ Warnings<span class='wn-go'>›</span></span>"+names.map(function(o){return"<span class='wn-l'>"+warnEsc(o.name)+"</span>";}).join("")+more
       +((w.err||w.stale)&&!w.more?"<span class='wn-s'>As of "+warnWhen(w.checked)+". Couldn’t check since.</span>":""));
   }
   if((w.err||w.stale||w.part)&&w.more)return btn("ok","Checking for official warnings…");
@@ -250,15 +268,20 @@ function warnPop(title,html){
   document.getElementById("pop-ov").classList.add("open");
   document.getElementById("pop-body").scrollTop=0;
 }
-function warnCredit(){return"<div class='wn-foot'>Warnings are from the <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>Bureau of Meteorology</a>, © Commonwealth of Australia. They can take a few minutes to reach this app, so in an emergency go by the Bureau, ABC local radio and your emergency services. In a life-threatening emergency call 000.</div>";}
+function warnCredit(){return"<div class='wn-foot'>"+(warnSrc(window._FC)||WARN_SRC.au).credit+"</div>";}
 function showWarnings(){
-  var n=warnNow(),w=_warn,h="<div id='warn-list'>";
+  var src=warnSrc(window._FC)||WARN_SRC.au,n=warnNow(),w=_warn,h="<div id='warn-list'>";
   if((w.err||w.part)&&!w.busy&&!w.more&&Date.now()-w.at>3000)warnLoad(window._FC,true);
-  if(!n)h+="<div class='wn-none'>"+(w.err&&!w.busy&&!w.more?"<b>Couldn’t check for warnings.</b> That doesn’t mean there aren’t any: look on the <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>Bureau’s warnings page</a>.<div class='wn-chk'>"+warnEsc(w.why||"")+"</div>":"Checking with the Bureau…")+"</div>";
+  if(!n)h+="<div class='wn-none'>"+(w.err&&!w.busy&&!w.more?"<b>Couldn’t check for warnings.</b> That doesn’t mean there aren’t any: look on the <a href='"+src.link+"' target='_blank' rel='noopener'>"+src.page+"</a>.<div class='wn-chk'>"+warnEsc(w.why||"")+"</div>":"Checking with "+src.who+"…")+"</div>";
   else{
     window._warnOn=n.on;
     if(!n.on.length)h+="<div class='wn-none'><b>No current warnings"+(w.err||w.stale?" as of "+warnWhen(w.checked)+", and couldn’t check since":n.unsure.length?" that name this place’s areas":" for this place")+".</b></div>";
-    n.on.forEach(function(o,i){h+="<button type='button' class='wn-i"+(o.minor?" calm":"")+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(warnLabel(o))+"</b><small>"+(o.where.length&&o.w.ev!=="Riverine Flood"?warnEsc(warnJoin(o.where)):"")+(o.w.to?(o.where.length&&o.w.ev!=="Riverine Flood"?" · u":"U")+"ntil "+warnWhen(o.w.to):"")+"</small></span><i>›</i></button>";});
+    if(src.get)n.on.forEach(function(o,i){
+      var x=o.w,wt=warnUSWhat(x);
+      if(o.minor&&i&&!n.on[i-1].minor)h+="<div class='wn-relh' style='margin-top:12px'>Less serious</div>";
+      h+="<button type='button' class='wn-i"+(o.minor?" calm":"")+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(o.name)+"</b><small>"+warnSpan(x)+(o.far?" · mapped area is about "+Math.round(o.far)+" km away":"")+"</small>"+(wt?"<small style='font-weight:600;margin-top:2px'>"+warnEsc(warnMetric(wt))+"</small>":"")+"</span><i>›</i></button>";
+    });
+    else n.on.forEach(function(o,i){h+="<button type='button' class='wn-i"+(o.minor?" calm":"")+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(warnLabel(o))+"</b><small>"+(o.where.length&&o.w.ev!=="Riverine Flood"?warnEsc(warnJoin(o.where)):"")+(o.w.to?(o.where.length&&o.w.ev!=="Riverine Flood"?" · u":"U")+"ntil "+warnWhen(o.w.to):"")+"</small></span><i>›</i></button>";});
     if(n.unsure.length)h+="<div class='wn-none'>Also current in your state, for areas this app can’t match to a place: "+warnEsc(warnJoin(n.unsure.map(warnName).filter(function(x,i,a){return a.indexOf(x)===i;})))+". <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>See the Bureau’s page</a>.</div>";
     h+="<div class='wn-chk'>"+(w.err||w.stale?"Last checked ":"Checked ")+warnWhen(w.checked)+"."+(w.err&&w.why?" "+warnEsc(w.why):"")+"</div>";
   }
@@ -266,9 +289,19 @@ function showWarnings(){
 }
 function warnJoin(a){return a.length>3?a.slice(0,3).join(", ")+" and "+(a.length-3)+" more":a.length>1?a.slice(0,-1).join(", ")+" and "+a[a.length-1]:a[0]||"";}
 function showWarning(i){var o=(window._warnOn||[])[i];if(!o)return showWarnings();warnView(o,null);}
+// "From 9:00 am today · until 5:00 pm today"
+function warnSpan(x){var f=x.from&&x.from>Date.now()?"From "+warnWhen(x.from)+" · u":"U";return f+(x.to?"ntil "+warnWhen(x.to):"ntil further notice");}
+// One warning from another country: the list already has all its words
+function warnViewOther(src,o){
+  var x=o.w,t=src.text(x);window._warnShown=o;window._warnFrom=null;window._warnOpen=x.id;
+  warnPop(o.name,"<div class='wn-top"+(o.minor?" calm":"")+"'><b>"+warnEsc(o.name)+"</b><small>"+warnSpan(x)+"</small>"+(x.sent?"<small>Issued "+warnWhen(x.sent)+(x.by?" by "+warnEsc(x.by):"")+"</small>":"")+"</div>"
+    +warnUSNotes(o)+"<div id='warn-full'>"+t+"</div>"+(/\(\d[^()]*(km\/h|mm|cm|\sm|km|°C)\)/.test(t)?"<div class='wn-chk'>Metric figures in brackets were added by this app.</div>":"")
+    +"<button type='button' class='wn-back' onclick='warnBack()'>‹ All warnings</button>"+warnCredit());
+}
 function warnBack(){var b=window._warnFrom;if(b)warnView(b,null);else showWarnings();}
 // from: the flood watch this was opened from, to go back to
 function warnView(o,from){
+  var src=warnSrc(window._FC);if(src&&src.get)return warnViewOther(src,o);
   var x=o.w,k=x.id+x.sent,own=[x.head+".",x.desc,x.inst].filter(Boolean).join("\n\n"),got=_warnTxt[k];
   var watch=warnIsWatch(x),rel=watch?warnRelated(x):[],show=function(t){return warnLinkMentions(warnText(t),rel);};
   window._warnShown=o;window._warnFrom=from||null;if(watch)window._warnRel=rel;
