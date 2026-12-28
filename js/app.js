@@ -16,7 +16,8 @@ function refreshWeather(){
   if(!window._currentLat&&!window._currentWU)return;
   var btn=document.getElementById("refresh-btn");btn.classList.add("spinning");
   var done=function(){btn.classList.remove("spinning");};
-  if(window._currentWU)fetchWU(window._currentWU.stationId,window._currentWU.apiKey,window._currentWU.label,done);
+  var wu=wuHere();
+  if(wu)fetchWU(wu.stationId,wu.apiKey,wu.label,done);
   else fetchWeatherWithCb(window._currentLat,window._currentLon,window._currentLabel,done);
 }
 
@@ -632,6 +633,33 @@ function fetchWeatherWithCb(lat,lon,label,cb,elevHint){
 }
 
 // ── Weather Underground ────────────────────────────────────────────────────
+// A station that has gone quiet: Weather Underground answers with nothing at all. The page then shows the ordinary
+// forecast for the station's last known position, and _wuDown remembers that this place is really the station, so
+// Refresh tries it again and the home and star buttons still save the station.
+function wuHere(){
+  if(window._currentWU)return window._currentWU;
+  var d=window._wuDown;return d&&d.lat===window._currentLat&&d.lon===window._currentLon?d:null;
+}
+function wuSpot(sid){
+  var ok=function(o){return o&&o.lat!=null&&o.lon!=null&&(+o.lat||+o.lon)?{lat:+o.lat,lon:+o.lon}:null;},r=null;
+  try{var d=JSON.parse(localStorage.getItem("default_loc")||"null");if(d&&d.type==="wunderground"&&d.stationId===sid)r=ok(d);}catch(e){}
+  if(!r)try{r=ok((JSON.parse(localStorage.getItem("wu_spots")||"{}")||{})[sid]);}catch(e){}
+  return r;
+}
+function wuRemember(sid,lat,lon){try{var o=JSON.parse(localStorage.getItem("wu_spots")||"{}")||{};o[sid]={lat:lat,lon:lon};localStorage.setItem("wu_spots",JSON.stringify(o));}catch(e){}}
+function wuGet(sid,key){
+  var c=new AbortController(),t=setTimeout(function(){c.abort();},12000);
+  return fetch("https://api.weather.com/v2/pws/observations/current?stationId="+encodeURIComponent(sid)+"&format=json&units=m&apiKey="+encodeURIComponent(key),{signal:c.signal}).then(function(r){
+    if(r.status===401||r.status===403)throw new Error("Weather Underground didn’t accept the API key");
+    if(!r.ok)throw new Error("Weather Underground answered with error "+r.status);
+    return r.text();
+  }).then(function(s){
+    var d=null;if(s.trim())try{d=JSON.parse(s);}catch(e){throw new Error("Weather Underground sent a reply that couldn’t be read");}
+    var o=d&&d.observations&&d.observations[0];
+    if(!o||!o.metric||o.metric.temp==null)throw new Error("the station isn’t sending readings");
+    clearTimeout(t);return d;
+  }).catch(function(e){clearTimeout(t);throw e.name==="AbortError"?new Error("Weather Underground took too long to answer"):/fetch|load failed|network/i.test(e.message)?new Error("Weather Underground couldn’t be reached"):e;});
+}
 function fetchWU(stationId,apiKey,label,cb){
   var sid=stationId||document.getElementById("wu-station-id").value.trim();
   var key=apiKey||localStorage.getItem("wu_api_key")||document.getElementById("wu-api-key").value.trim();
@@ -640,16 +668,16 @@ function fetchWU(stationId,apiKey,label,cb){
   if(!key){showStatusWU("Enter your WU API key above.");return;}
   showStatusWU("Fetching from "+sid+"...");
   document.getElementById("live-status").textContent="Fetching station "+sid+"...";
-  fetch("https://api.weather.com/v2/pws/observations/current?stationId="+encodeURIComponent(sid)+"&format=json&units=m&apiKey="+encodeURIComponent(key))
-  .then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json();})
-  .then(function(d){
-    if(!d.observations||!d.observations.length)throw new Error("No data returned");
+  var ask=window._wuAsk=(window._wuAsk||0)+1,was=window._currentLat+","+window._currentLon,mine=function(){return window._wuAsk===ask&&window._currentLat+","+window._currentLon===was;};
+  wuGet(sid,key).then(function(d){
+    if(!mine()){if(cb)cb();return;}                      // another place was opened while the station was slow
     var obs=d.observations[0],m=obs.metric,temp=m.temp,rh=obs.humidity,wind=m.windSpeed,dew=m.dewpt;
     var rain=m.precipRate!=null?m.precipRate:null;
     var res=calc(temp,dew,wind,rain,placeMinNow(false));
     window._LW={temp:temp,effDP:dew,rh:rh,wind:wind,gust:m.windGust,rain:rain,res:res,wxCode:null};
     window._currentLat=obs.lat;window._currentLon=obs.lon;window._currentLabel=lbl;
-    window._currentWU={stationId:sid,apiKey:key,label:lbl};window._FC=null;
+    window._currentWU={stationId:sid,apiKey:key,label:lbl};window._FC=null;window._wuDown=null;
+    if(obs.lat&&obs.lon)wuRemember(sid,obs.lat,obs.lon);
     document.getElementById("live-src").style.display="none";
     document.getElementById("live-status").textContent="";
     document.getElementById("wu-status").textContent="";document.getElementById("wu-status").style.display="none";
@@ -665,7 +693,23 @@ function fetchWU(stationId,apiKey,label,cb){
     document.getElementById("forecast-wrap").style.display="none";
     if(obs.lat&&obs.lon)fetchForecastOnly(obs.lat,obs.lon);
     if(cb)cb();
-  }).catch(function(e){var msg="WU fetch failed: "+e.message;document.getElementById("live-status").textContent=msg;showStatusWU(msg);if(cb)cb();});
+  }).catch(function(e){
+    if(!mine()){if(cb)cb();return;}
+    var why=e.message.charAt(0).toUpperCase()+e.message.slice(1),at=wuSpot(sid);
+    showStatusWU(why+".");
+    if(!at){document.getElementById("live-status").textContent=lbl+": "+e.message+". Try again later, or search for a place.";
+      if(cb)cb();
+      // Opening the app with nothing else to show: use where they are now
+      else if(window._currentLat==null){showToast(lbl+": "+e.message);detectLocation();}
+      return;
+    }
+    window._wuDown={stationId:sid,apiKey:key,label:lbl,lat:at.lat,lon:at.lon};
+    fetchWeatherWithCb(at.lat,at.lon,lbl,function(){
+      var el=document.getElementById("live-src");
+      if(wuHere()===window._wuDown&&window._renderedFor===at.lat+","+at.lon){el.innerHTML="Not your station’s readings: "+e.message+". This is the forecast for its location. Refresh to try the station again."+(el.style.display!=="none"&&el.innerHTML?"<br>"+el.innerHTML:"");el.style.display="block";}
+      if(cb)cb();
+    });
+  });
 }
 // Forecast for a Weather Underground station: the station gives current conditions, the
 // forecast comes from getForecast() (same fallbacks), with its progress on the status line.
@@ -810,10 +854,11 @@ function clearDefaultLoc(){
 }
 function toggleDefaultLoc(){
   if(!window._currentLat&&!window._currentWU)return;
+  var wu=wuHere();
   var existing=localStorage.getItem("default_loc");
   var current;
-  if(window._currentWU){
-    current=JSON.stringify({type:"wunderground",stationId:window._currentWU.stationId,apiKey:window._currentWU.apiKey,label:window._currentWU.label,lat:window._currentLat,lon:window._currentLon});
+  if(wu){
+    current=JSON.stringify({type:"wunderground",stationId:wu.stationId,apiKey:wu.apiKey,label:wu.label,lat:window._currentLat,lon:window._currentLon});
   } else {
     current=JSON.stringify({type:"location",lat:window._currentLat,lon:window._currentLon,label:window._currentLabel});
   }
@@ -841,8 +886,8 @@ function updateHomeBtn(){
   if(!existing){btn.classList.remove("is-default");return;}
   try{
     var def=JSON.parse(existing);
-    var match=false;
-    if(def.type==="wunderground"&&window._currentWU&&def.stationId===window._currentWU.stationId)match=true;
+    var match=false,wu=wuHere();
+    if(def.type==="wunderground"&&wu&&def.stationId===wu.stationId)match=true;
     if(def.type==="location"&&window._currentLat&&Math.abs(def.lat-window._currentLat)<0.001&&Math.abs(def.lon-window._currentLon)<0.001)match=true;
     if(match)btn.classList.add("is-default");else btn.classList.remove("is-default");
   }catch(e){btn.classList.remove("is-default");}
@@ -856,7 +901,7 @@ function showToast(msg){
 }
 function promptSaveLoc(){if(!window._currentLabel)return;document.getElementById("star-name-input").value=window._currentLabel.split(",")[0];document.getElementById("star-save-row").style.display="block";renderStarsList();document.getElementById("stars-ov").classList.add("open");setTimeout(function(){document.getElementById("star-name-input").focus();},100);}
 function cancelSaveLoc(){document.getElementById("star-save-row").style.display="none";}
-function confirmSaveLoc(){var name=document.getElementById("star-name-input").value.trim();if(!name)return;var stars=loadStars(),entry;if(window._currentWU){entry={type:"wunderground",name:name,stationId:window._currentWU.stationId,apiKey:window._currentWU.apiKey};}else{if(!window._currentLat)return;entry={type:"location",name:name,lat:window._currentLat,lon:window._currentLon};}for(var i=0;i<stars.length;i++){var s=stars[i],dup=false;if(entry.type==="wunderground"&&s.type==="wunderground"&&s.stationId===entry.stationId)dup=true;if(entry.type==="location"&&s.type==="location"&&Math.abs(s.lat-entry.lat)<0.001&&Math.abs(s.lon-entry.lon)<0.001)dup=true;if(dup){stars[i]=entry;saveStars(stars);document.getElementById("star-save-row").style.display="none";renderStarsList();return;}}stars.push(entry);saveStars(stars);document.getElementById("star-save-row").style.display="none";renderStarsList();}
+function confirmSaveLoc(){var name=document.getElementById("star-name-input").value.trim();if(!name)return;var stars=loadStars(),entry,wu=wuHere();if(wu){entry={type:"wunderground",name:name,stationId:wu.stationId,apiKey:wu.apiKey};}else{if(!window._currentLat)return;entry={type:"location",name:name,lat:window._currentLat,lon:window._currentLon};}for(var i=0;i<stars.length;i++){var s=stars[i],dup=false;if(entry.type==="wunderground"&&s.type==="wunderground"&&s.stationId===entry.stationId)dup=true;if(entry.type==="location"&&s.type==="location"&&Math.abs(s.lat-entry.lat)<0.001&&Math.abs(s.lon-entry.lon)<0.001)dup=true;if(dup){stars[i]=entry;saveStars(stars);document.getElementById("star-save-row").style.display="none";renderStarsList();return;}}stars.push(entry);saveStars(stars);document.getElementById("star-save-row").style.display="none";renderStarsList();}
 
 // ── PWA ────────────────────────────────────────────────────────────────────
 var deferredPrompt=null;

@@ -79,7 +79,7 @@ function fireDrought(fc,date){
 function fireHome(){try{var d=JSON.parse(localStorage.getItem("default_loc")||"null");return d&&(d.lat!=null||d.stationId)?d:null;}catch(e){return null;}}
 // Home can be a weather station, sometimes saved without its position, so that's matched by its ID
 function fireAtHome(){
-  var d=fireHome(),w=window._currentWU;if(!d)return false;
+  var d=fireHome(),w=wuHere();if(!d)return false;
   if(d.stationId&&w&&w.stationId===d.stationId)return true;
   return d.lat!=null&&window._currentLat!=null&&haversineKm(+d.lat,+d.lon,+window._currentLat,+window._currentLon)<3;
 }
