@@ -19,6 +19,10 @@ var FIRE_FRESH=30*60000,FIRE_RETRY=2*60000,FIRE_DRYDAYS=21;
 var FIRE_KIND={grass:{n:"Long grass or crop",s:"Long grass"},grazed:{n:"Grazed or slashed grass",s:"Grazed grass"},bush:{n:"Bush",s:"Bush"},town:{n:"Houses and mown lawns",s:"Mown grass"}};
 var FIRE_DRY={green:{n:"Green",c:40},part:{n:"Partly dry",c:80},full:{n:"Fully dry",c:100}};
 var FIRE_WHO={SA:["the CFS","www.cfs.sa.gov.au"],NSW:["the NSW RFS","www.rfs.nsw.gov.au"],ACT:["the ACT ESA","esa.act.gov.au"],VIC:["the CFA","www.cfa.vic.gov.au"],QLD:["the Queensland Fire Department","www.fire.qld.gov.au"],TAS:["the Tasmania Fire Service","www.fire.tas.gov.au"],NT:["Secure NT","securent.nt.gov.au"],WA:["Emergency WA","www.emergency.wa.gov.au"]};
+// Arid scrub and saltbush country, where the grass between the bushes is thin and short. The official system
+// scores that far lower than long grass, and there's no forest. These are the districts where short, sparse grass
+// came closer to the official numbers than long grass did (checked against all of 29 December 2026's).
+var FIRE_SPARSE={NSW:/^(South Western|Far Western)$/,SA:/^North (West|East) Pastoral$/,WA:/^(South Goldfields|Eucla)$/};
 var _fire=null,_fireM=null;
 function fireIsAU(fc){return!!fc&&/^Australia\//.test(fc.timezone||"")&&!!(fc.hourly&&fc.hourly.relative_humidity_2m);}
 function fireDateIn(tz,t){return new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(t));}
@@ -79,10 +83,16 @@ function fireAtHome(){
   if(d.stationId&&w&&w.stationId===d.stationId)return true;
   return d.lat!=null&&window._currentLat!=null&&haversineKm(+d.lat,+d.lon,+window._currentLat,+window._currentLon)<3;
 }
+function fireSparse(){
+  if(!_fire||_fire.key!==fireKey()||!_fire.days||!FIRE_SPARSE[_fire.state])return false;
+  for(var k in _fire.days)return FIRE_SPARSE[_fire.state].test(_fire.days[k].dist);
+  return false;
+}
 // kinds nearby, and how dry the grass is if they've said so lately. set: chosen, not assumed
 function fireSetting(){
   var s=fireAtHome()?fireHome().fire||{}:{},f=(s.f||[]).filter(function(k){return FIRE_KIND[k];});
-  return{f:f.length?f:["grass","bush"],set:f.length>0,dry:s.dry&&FIRE_DRY[s.dry]&&Date.now()-(s.at||0)<FIRE_DRYDAYS*864e5?s.dry:null};
+  var sp=!f.length&&fireSparse();
+  return{f:f.length?f:sp?["grazed"]:["grass","bush"],set:f.length>0,sparse:sp,dry:s.dry&&FIRE_DRY[s.dry]&&Date.now()-(s.at||0)<FIRE_DRYDAYS*864e5?s.dry:null};
 }
 function fireSave(fn){
   var d=fireHome();if(!d||!fireAtHome())return;
@@ -96,9 +106,9 @@ function fireDry(k){fireSave(function(s){if(k==="auto"){delete s.dry;delete s.at
 
 // ── The estimate for a day ───────────────────────────────────────────────────
 // H: hourly arrays to use (the forecast's own, or one weather model's)
-function fireEst(fc,date,H){
+function fireEst(fc,date,H,kinds){
   H=H||{time:fc.hourly.time,t:fc.hourly.temperature_2m,rh:fc.hourly.relative_humidity_2m,w:fc.hourly.wind_speed_10m};
-  var s=fireSetting(),df=fireDrought(fc,date),cure=s.dry?FIRE_DRY[s.dry].c:fireCuring(fc,date),mo=+date.slice(5,7),by={},n=0,top={fbi:-1,hour:null};
+  var s=kinds?{f:kinds,set:false,dry:fireSetting().dry}:fireSetting(),df=fireDrought(fc,date),cure=s.dry?FIRE_DRY[s.dry].c:fireCuring(fc,date),mo=+date.slice(5,7),by={},n=0,top={fbi:-1,hour:null};
   s.f.forEach(function(k){by[k]=0;});
   for(var i=0;i<H.time.length;i++){
     if(H.time[i].slice(0,10)!==date||H.t[i]==null||H.rh[i]==null||H.w[i]==null)continue;
@@ -207,21 +217,22 @@ function showFirePop(date,backDi){
     :"Stay aware of conditions, and check local restrictions before lighting fires or using machinery outdoors.")
     +(o&&o.ban?" Check what’s not allowed with ":" Total fire bans are usually declared the evening before. Check with ")+link+".";
   if(e){
-    var r=fireRange(fc,date,e),f=function(v){return v>100?"100+":String(v);},s=e.set,rows=s.f.map(function(k){return FIRE_KIND[k].s.toLowerCase()+" "+f(e.by[k]);});
+    var r=fireRange(fc,date,e),f=function(v){return v>=200?"200+":String(v);},s=e.set,rows=s.f.map(function(k){return(s.sparse?"sparse, short grass":FIRE_KIND[k].s.toLowerCase())+" "+f(e.by[k]);}),long=s.sparse?fireEst(fc,date,null,["grass"]):null;
     var spread=r.hi-r.lo>=5,est=spread?f(r.lo)+"–"+f(r.hi):f(e.fbi),hiI=ffdiInfo(r.hi),grassy=s.f.some(function(k){return k!=="bush";});
     adv+="<div class='fire-est'><div class='fire-est-h'>"+(home?"At home":"At this place")+": about "+est+" <small>our estimate</small></div>"
       +"<div>"+(e.fbi>=12&&e.hour!=null?"Worst around "+fireHr(e.hour)+". ":"")+"In the main forecast: "+rows.join(", ")+"."
       +(spread?" The range is from different weather models, which don’t agree on the wind or the timing.":"")+"</div>"
+      +(long&&long.fbi>=24&&long.fbi>r.hi?"<div style='font-weight:800;margin-top:5px'>Near long dry grass or a crop it would be about "+f(long.fbi)+", so go by that if there’s any around you.</div>":"")
       +(o&&hiI&&r.hi>=(o.fbi<12?12:o.fbi<24?24:o.fbi<50?50:100)?"<div style='font-weight:800;margin-top:5px'>This could be higher than the district’s rating, so plan for the higher one.</div>":"")
       +(o&&main&&r.hi<o.fbi?"<div style='margin-top:5px'>A lower number here doesn’t make it safe. Go by the official rating.</div>":"");
     if(home){
       adv+="<div class='fire-q'>What’s around your home? <small>Pick all that apply</small></div><div class='fire-ch'>"
         +Object.keys(FIRE_KIND).map(function(k){var on=s.set&&s.f.indexOf(k)>=0;return"<button aria-pressed='"+on+"' class='"+(on?"on":"")+"' onclick='firePick(\""+k+"\")'>"+FIRE_KIND[k].n+"</button>";}).join("")+"</div>"
-        +(s.set?"":"<div>Until you choose, this assumes long grass and bush.</div>");
+        +(s.set?"":"<div>Until you choose, this assumes "+(s.sparse?"the sparse, short grass that’s typical of this district":"long grass and bush")+".</div>");
       if(grassy)adv+="<div class='fire-q'>How dry is the grass?</div><div class='fire-ch'>"
         +[["auto","Estimate it"]].concat(Object.keys(FIRE_DRY).map(function(k){return[k,FIRE_DRY[k].n];})).map(function(b){var on=(e.dry||"auto")===b[0];return"<button aria-pressed='"+on+"' class='"+(on?"on":"")+"' onclick='fireDry(\""+b[0]+"\")'>"+b[1]+"</button>";}).join("")+"</div>"
         +"<div>"+(e.dry?"Your answer is used for three weeks, then it goes back to an estimate.":"Estimated at about "+e.cure+"% dry from the last month’s rain and heat.")+"</div>";
-    }else adv+="<div style='margin-top:5px'>This assumes long grass and bush nearby"+(grassy?", with the grass about "+e.cure+"% dry":"")+"."+(fireHome()?" You can say what’s around your own home from your home location.":" Set this as your default location (⌂) to say what’s around you.")+"</div>";
+    }else adv+="<div style='margin-top:5px'>This assumes "+(s.sparse?"the sparse, short grass that’s typical of this district":"long grass and bush nearby")+(grassy?", with the grass about "+e.cure+"% dry":"")+"."+(fireHome()?" You can say what’s around your own home from your home location.":" Set this as your default location (⌂) to say what’s around you.")+"</div>";
     adv+="<div style='margin-top:7px'>⛰️ This assumes flat ground. Fire runs faster uphill, roughly doubling in speed for every 10° of slope, so a home above a gully or slope is at more risk than the number suggests.</div></div>";
   }
   hazardPop({title:"Fire danger",col:main?main.col:"#64BF30",tx:main?main.tx:"var(--fd-mod)",

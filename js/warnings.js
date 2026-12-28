@@ -119,7 +119,7 @@ function warnNow(){
       else if(/_FA001$/.test(c)&&st===here.st)hit.push("the whole state");
       if(here.types[t]&&t!=="PT"||t==="PT"&&here.types.PT||t==="RS"||/_FA001$/.test(c))known=true;     // RS: one river gauge, always listed with its catchment
     });
-    if(hit.length)on.push({w:x,where:hit.filter(function(n,i){return n&&hit.indexOf(n)===i;}),name:warnName(x)+warnFor(x,hit),minor:warnMinor(x)});
+    if(hit.length)on.push({w:x,where:hit.filter(function(n,i){return n&&hit.indexOf(n)===i;}),name:warnName(x)+warnFor(x,hit),base:warnName(x),minor:warnMinor(x)});
     else if(!known&&mine)unsure.push(x);
   });
   var R={Extreme:4,Severe:3,Unknown:2.5,Moderate:2,Minor:1};
@@ -183,7 +183,7 @@ function warnLinkMentions(html,rel){
 function warnRelBox(rel,text){
   if(!rel.length)return/flood warnings? (?:is|are) current/i.test(text)?"<div class='wn-where'>It mentions a flood warning, but this app can’t find one that’s current for these rivers. It may have ended since the watch was issued.</div>":"";
   return"<div id='warn-rel'><div class='wn-relh'>Flood warning"+(rel.length>1?"s":"")+" for rivers in this watch</div>"+rel.map(function(r,i){
-    return"<button type='button' class='wn-i"+(r.o.where.length?"":" away")+"' onclick='showRelated("+i+")'><span><b>"+warnEsc(r.o.name)+": "+warnEsc(warnJoin(r.rivers))+"</b><small>"+(r.says?warnEsc(r.says)+" ":"")+(r.o.where.length?"Covers this place.":"Doesn’t cover this place.")+"</small></span><i>›</i></button>";}).join("")+"</div>";
+    return"<button type='button' class='wn-i"+(r.o.where.length?"":" away")+"' onclick='showRelated("+i+")'><span><b>"+warnEsc(r.o.base||r.o.name)+": "+warnEsc(warnJoin(r.rivers))+"</b><small>"+(r.says?warnEsc(r.says)+" ":"")+(r.o.where.length?"Covers this place.":"Doesn’t cover this place.")+"</small></span><i>›</i></button>";}).join("")+"</div>";
 }
 function warnToRelated(){var e=document.getElementById("warn-rel");if(e)e.scrollIntoView({block:"start",behavior:"smooth"});}
 function showRelated(i){var r=(window._warnRel||[])[i];if(r)warnView(r.o,window._warnShown);}
@@ -191,6 +191,8 @@ function showRelated(i){var r=(window._warnRel||[])[i];if(r)warnView(r.o,window.
 // Bureau's own description, and only from the paragraphs about this place's districts where it treats them
 // separately. If the wording isn't recognised it adds nothing, and the name stays as it was.
 function warnFor(x,areas){
+  // Floods: the river or catchment this place is in
+  if(x.ev==="Riverine Flood"){var rv=(areas||[]).filter(function(n,i,a){return n&&n!=="the whole state"&&a.indexOf(n)===i;});return rv.length?" for "+warnJoin(rv):"";}
   if(!/^(Weather|Thunderstorm)$/.test(x.ev))return"";
   var ps=String(x.desc||"").split(/\n\s*\n/),mine=ps.filter(function(q){return(areas||[]).some(function(a){return a&&q.toLowerCase().indexOf(a.toLowerCase())>=0;});});
   // Leave out sentences about what's over, or what has already been recorded
@@ -256,7 +258,7 @@ function showWarnings(){
   else{
     window._warnOn=n.on;
     if(!n.on.length)h+="<div class='wn-none'><b>No current warnings"+(w.err||w.stale?" as of "+warnWhen(w.checked)+", and couldn’t check since":n.unsure.length?" that name this place’s areas":" for this place")+".</b></div>";
-    n.on.forEach(function(o,i){h+="<button type='button' class='wn-i"+(o.minor?" calm":"")+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(warnLabel(o))+"</b><small>"+(o.where.length?warnEsc(warnJoin(o.where)):"")+(o.w.to?(o.where.length?" · ":"")+"until "+warnWhen(o.w.to):"")+"</small></span><i>›</i></button>";});
+    n.on.forEach(function(o,i){h+="<button type='button' class='wn-i"+(o.minor?" calm":"")+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(warnLabel(o))+"</b><small>"+(o.where.length&&o.w.ev!=="Riverine Flood"?warnEsc(warnJoin(o.where)):"")+(o.w.to?(o.where.length&&o.w.ev!=="Riverine Flood"?" · u":"U")+"ntil "+warnWhen(o.w.to):"")+"</small></span><i>›</i></button>";});
     if(n.unsure.length)h+="<div class='wn-none'>Also current in your state, for areas this app can’t match to a place: "+warnEsc(warnJoin(n.unsure.map(warnName).filter(function(x,i,a){return a.indexOf(x)===i;})))+". <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>See the Bureau’s page</a>.</div>";
     h+="<div class='wn-chk'>"+(w.err||w.stale?"Last checked ":"Checked ")+warnWhen(w.checked)+"."+(w.err&&w.why?" "+warnEsc(w.why):"")+"</div>";
   }
