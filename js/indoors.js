@@ -1095,21 +1095,52 @@ function indRightNow(room){
   var ask=ks.filter(function(k){return on[k].ask;}).map(function(k){var K=IND_KIND[k];
     return"<div class='ind-ask'>Is the "+indKindName(room,k).toLowerCase()+" still "+K.on.toLowerCase()+"? It’s been "+K.on.toLowerCase()+" since "+indClock(on[k].since)+"."
       +"<div class='ind-chips'><button onclick='indStill(\""+k+"\",true)'>Yes, still "+K.on.toLowerCase()+"</button><button onclick='indStill(\""+k+"\",false)'>No</button></div></div>";}).join("");
-  return"<div class='ind-sec'>Right now</div><div class='ind-sws'>"+btns+"</div>"+ask+(tap?indTapPanel(room,tap):"");
+  return"<div class='ind-sec'>Right now</div><div class='ind-sws'>"+btns+"</div>"+ask+indSetRow(room,on,tap)+(tap?indTapPanel(room,tap):"");
+}
+// Change the setting while it's running, such as turning it down for bed. Shown for as long as it's on.
+function indCanSet(room,k,x){return!!(x&&x.on&&x.ev&&(k==="cool"||k==="heat"&&!indBurns(x.ev.dev||indHeaters(room)[0])));}
+function indSetRow(room,on,tap){
+  return["cool","heat"].filter(function(k){return indCanSet(room,k,on[k])&&!on[k].ask&&indKinds(room).indexOf(k)>=0;}).map(function(k){
+    var x=on[k],nm=indKindName(room,k),low=nm.toLowerCase(),b=function(d,l,s){return"<button type='button' class='ind-step' aria-label='Turn the "+low+" "+l+"' onclick='indSetStep(\""+k+"\","+d+")'>"+s+"</button>";};
+    return"<div class='ind-setrow'><span class='ind-setrow-n'>"+IND_KIND[k].e+" "+nm+" set to"+(!x.ev.id||tap&&tap.id===x.ev.id&&!tap.re?"":"<button type='button' class='ind-more' onclick='indTapAgain(\""+k+"\")'>Time and timer</button>")+"</span>"
+      +"<span class='ind-stepper'>"+b(-1,"down","−")+"<b aria-live='polite'>"+(x.ev.set!=null?indDeg(x.ev.set):"—")+"</b>"+b(1,"up","+")+"</span></div>";}).join("");
+}
+function indSetStep(k,d){
+  var room=indRoom(indSelId()),x=room&&indNow(room)[k];if(!indCanSet(room,k,x))return;
+  var e=x.ev,now=Date.now(),was=e.set!=null?e.set:null,usual=k==="cool"?room.acSet:room.heatSet;
+  var c=was==null?(usual!=null?usual:k==="cool"?24:20):useFahrenheit?Math.round(fromDisp(Math.round(toDisp(was))+d)*2)/2:Math.round(was)+d;
+  if(c<10||c>32)return;
+  // Several taps in a row are one change, and so is setting it just after it was switched on. Otherwise it's
+  // saved as a change of its own, so the hours before keep the setting they had.
+  // Only known from a reading so far: start keeping times
+  if(!e.id)indSwitch(room,k,true,now,"g"+now.toString(36),{set:c,dev:e.dev,adj:1});
+  else if(was==null||now-e.t<10*60000&&now>=e.t){
+    e.set=c;e.m=now;
+    var evs=indEvents(room).filter(function(q){return q.k===k&&q.t<=now&&q.id!==e.id;}),p=evs[evs.length-1];
+    if(e.adj&&p&&p.on&&p.set===c){e.del=true;if(window._indTap&&window._indTap.id===e.id)window._indTap=null;}      // back where it was
+  }else room.events.push(indEvNew(k,true,now,"g"+now.toString(36),{set:c,dev:e.dev,adj:1}));
+  indPutEv(room);indRender();
+}
+// Open the panel again for something that's on, to fix when it went on or set a timer
+function indTapAgain(k){
+  var room=indRoom(indSelId()),x=room&&indNow(room)[k];if(!x||!x.on)return;
+  if(window._indTap&&window._indTap.re&&window._indTap.k===k){indTapDone();return;}
+  var e=indEvents(room).filter(function(q){return q.k===k&&q.on&&q.t<=Date.now()&&q.t>=x.since;})[0]||x.ev;
+  window._indTap={room:room.id,id:e.id,g:e.g,re:1,k:k};indRender();
 }
 function indTapEv(room,tap){return(room.events||[]).filter(function(e){return e.id===tap.id&&!e.del;})[0]||null;}
 function indTapPanel(room,tap){
   var e=indTapEv(room,tap);if(!e)return"";
   var K=IND_KIND[e.k],hs=indHeaters(room),word=(e.on?K.on:K.off).toLowerCase(),nm=indKindName(room,e.k),nx=indNow(room)[e.k].next;
   var mins=Math.round((e.m0-e.t)/60000),chip=function(m,l){return"<button class='"+(!e.u&&mins===m?"on":"")+"' onclick='indTapAgo("+m+")'>"+l+"</button>";};
+  var ago=!tap.re||Date.now()-e.m0<90*60000;
   var h="<div class='ind-tap'><div class='ind-tap-h'><b>"+K.e+" "+nm+" "+word+(e.u?"":" "+(Date.now()-e.t<90000?"now":"from "+indClock(e.t)))+"</b><button class='ind-x' onclick='indTapDone()'>Done</button></div>"
-    +"<div class='ind-hint'>"+(e.u?"When did it go "+word+"? Leave it if you’re not sure.":"When was that?")+"</div><div class='ind-chips'>"+chip(0,"Now")+chip(15,"15 min ago")+chip(30,"30 min ago")+chip(60,"1 hour ago")
+    +"<div class='ind-hint'>"+(e.u?"When did it go "+word+"? Leave it if you’re not sure.":"When was that?")+"</div><div class='ind-chips'>"+(ago?chip(0,tap.re?"When I tapped":"Now")+chip(15,"15 min "+(tap.re?"before":"ago"))+chip(30,"30 min "+(tap.re?"before":"ago"))+chip(60,"1 hour "+(tap.re?"before":"ago")):"")
     +"</div><div class='ind-row'><label for='ind-at'>Or choose</label><input type='datetime-local' id='ind-at' value='"+(e.u?"":indLocal(e.t))+"' max='"+indLocal(Date.now())+"' onchange='indTapAt(this.value)'/></div>";
   if(e.k==="heat"&&e.on&&hs.length>1)h+="<div class='ind-row'><label for='ind-tdev'>Which heating?</label>"+indDevSel(hs,e.dev||hs[0],"id='ind-tdev' onchange='indTapDev(this.value)'")+"</div>";
-  if(e.on&&(e.k==="cool"||(e.k==="heat"&&!indBurns(e.dev))))h+="<div class='ind-row'><label for='ind-tset'>Set to</label><input type='number' id='ind-tset' step='1' inputmode='numeric' placeholder='—' value='"+(e.set!=null?Math.round(toDisp(e.set)):"")+"' onchange='indTapSet(this.value)'/><span class='unit'>"+unitSym()+"</span></div>";
   if(e.k!=="window"&&!(e.k==="heat"&&indBurns(e.dev||hs[0])))h+="<div class='ind-row'><label for='ind-tm'>Timer: goes "+(e.on?"off":"on")+" at</label><input type='time' id='ind-tm' value='"+(nx?indLocal(nx.t).slice(11):"")+"' onchange='indTapTimer(this.value)'/></div>";
   h+="<div class='ind-row'><label for='ind-qt'>Room temperature now?</label><input type='number' id='ind-qt' step='0.1' inputmode='decimal' placeholder='optional'/><span class='unit'>"+unitSym()+"</span><button class='btn btn-p ind-qb' onclick='indLog(\"ind-qt\")'>Save</button></div>";
-  h+="<div class='ind-chips'>"+(e.k==="window"&&indLoad().filter(function(r){return r.win;}).length>1?"<button onclick='indTapAll()'>Same in all rooms</button>":"")+"<button onclick='indTapUndo()'>Undo</button></div></div>";
+  h+="<div class='ind-chips'>"+(e.k==="window"&&indLoad().filter(function(r){return r.win;}).length>1?"<button onclick='indTapAll()'>Same in all rooms</button>":"")+(tap.re?"":"<button onclick='indTapUndo()'>Undo</button>")+"</div></div>";
   return h;
 }
 // Keep the newest switches; ones that were removed go after a month, once every device has heard
@@ -1162,10 +1193,6 @@ function indMove(room,e,t){
 }
 function indTapAgo(m){indTapEdit(function(e,room){return indMove(room,e,e.m0-m*60000);});}
 function indTapAt(v){indTapEdit(function(e,room){return indMove(room,e,new Date(v).getTime());});}
-function indTapSet(v){indTapEdit(function(e){
-  var n=parseFloat(v),c=isNaN(n)?null:Math.round((useFahrenheit?fromDisp(n):n)*2)/2;
-  if(c!=null&&(c<10||c>32)){showToast("That setting looks wrong");return false;}
-  if(c==null)delete e.set;else e.set=c;});}
 function indTapDev(d){indTapEdit(function(e,room){e.dev=d;if(indBurns(d))delete e.set;else if(e.set==null&&room.heatSet!=null)e.set=room.heatSet;indClash(room,e);});}
 function indTapTimer(v){indTapEdit(function(e,room){
   indEvDrop(room,function(p){return p.k===e.k&&p.t>Date.now();});
