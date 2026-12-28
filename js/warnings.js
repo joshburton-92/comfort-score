@@ -1,5 +1,5 @@
 // Comfort Score · warnings.js — official warnings: the box, the pop-ups, and the Bureau of Meteorology (Australia)
-// Other countries add themselves to WARN_SRC from their own file (warnings-us.js).
+// Other countries add themselves to WARN_SRC from their own file (warnings-us.js, warnings-eu.js).
 // Loaded by index.html after fire.js (classic script, deferred). All names are global.
 //
 // /api/warnings (the comfortscore-warnings Worker) gives every current warning in Australia with the
@@ -19,7 +19,9 @@ var WARN_MINOR=/^(Sheep Grazier Warning|Exposure|Frost|Hazardous Road Conditions
 var _warn={list:null,at:0,checked:0,busy:false,err:false,stale:false},_warnMap=null,_warnHere={},_warnTxt={};
 
 // Where warnings come from, by country. st: what's been fetched so far. is: whether a forecast's place is covered.
-// A country other than Australia also has get(key) (fetch its list), now(st) (what's current here) and text(x).
+// A country other than Australia also has get(key) (fetch its list), now(st) (what's current here), text(x) (one in
+// full), what(x) (a line for the list) and notes(o) (lines above the text). tuck: only count the minor ones in the
+// box. keep and fresh: how old its list may get. An item's lv (2 yellow, 3 amber, 4 red) uses that country's colours.
 var WARN_SRC={au:{st:_warn,is:warnIsAU,link:WARN_LINK,page:"Bureau’s warnings page",who:"the Bureau",
   credit:"Warnings are from the <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>Bureau of Meteorology</a>, © Commonwealth of Australia. They can take a few minutes to reach this app, so in an emergency go by the Bureau, ABC local radio and your emergency services. In a life-threatening emergency call 000."}};
 function warnSrc(fc){
@@ -84,7 +86,7 @@ function warnLoad(fc,force){
   var src=warnSrc(fc);if(!src||!warnKey())return;
   var w=_warn,key=warnKey(),age=Date.now()-w.at;
   if(w.busy&&w.key===key)return;
-  if(!force&&w.key===key&&age<(w.err?WARN_RETRY:WARN_FRESH))return;
+  if(!force&&w.key===key&&age<(w.err?WARN_RETRY:src.fresh||WARN_FRESH))return;
   if(w.key!==key){w.tries=0;clearTimeout(w.tm);if(src.get)w.list=null;}       // another country’s list is for one place only
   w.busy=true;w.key=key;
   var list=src.get?src.get(key).then(function(a){return{ok:true,checked:Date.now(),warnings:a};}):age<WARN_FRESH&&w.list&&!w.err&&!force?Promise.resolve(null):warnFetch("",40000).then(function(t){try{return JSON.parse(t);}catch(e){throw new Error("the reply wasn’t a list of warnings");}});
@@ -115,7 +117,7 @@ function warnLoad(fc,force){
 // null: not known (still checking, or it couldn't check)
 function warnNow(){
   var src=warnSrc(window._FC),w=_warn,here=_warnHere[warnKey()];
-  if(src&&src.get)return!w.list||w.key!==warnKey()||Date.now()-w.checked>WARN_KEEP?null:src.now(w);
+  if(src&&src.get)return!w.list||w.key!==warnKey()||Date.now()-w.checked>(src.keep||WARN_KEEP)?null:src.now(w);
   if(!w.list||!here||Date.now()-w.checked>WARN_KEEP)return null;
   var now=Date.now(),on=[],unsure=[];
   w.list.forEach(function(x){
@@ -245,19 +247,20 @@ function warnBox(){
     var seen={},names=n.on.filter(function(o){if(seen[o.name])return false;return seen[o.name]=1;}),red=n.on.some(function(o){return!o.minor;});
     // Other countries issue a lot of advisories: beside a real warning they're only counted here, and listed in the pop-up
     var more="";
-    if(src.get){
+    if(src.tuck){
       var big=red?names.filter(function(o){return!o.minor;}):names,left=names.length-big.length;
       if(big.length>4){left+=big.length-4;more="<span class='wn-s'>and "+left+" more</span>";big=big.slice(0,4);}
       else if(left)more="<span class='wn-s'>and "+left+" less serious</span>";
       names=big;
     }
-    return btn(red?"red":"calm","<span class='wn-h'>⚠️ Warnings<span class='wn-go'>›</span></span>"+names.map(function(o){return"<span class='wn-l'>"+warnEsc(o.name)+"</span>";}).join("")+more
+    var lv=n.on.reduce(function(a,o){return Math.max(a,o.lv||0);},0);
+    return btn(lv?"lv lv"+lv:red?"red":"calm","<span class='wn-h'>⚠️ Warnings<span class='wn-go'>›</span></span>"+names.map(function(o){return"<span class='wn-l'>"+warnEsc(o.name)+"</span>";}).join("")+more
       +((w.err||w.stale)&&!w.more?"<span class='wn-s'>As of "+warnWhen(w.checked)+". Couldn’t check since.</span>":""));
   }
   if((w.err||w.stale||w.part)&&w.more)return btn("ok","Checking for official warnings…");
   if(w.err||w.stale)return btn("err","No warnings as of "+warnWhen(w.checked)+", but couldn’t check since ›");
   if(w.part)return btn("err","Some warnings couldn’t be read. Tap to try again ›");
-  if(n.unsure.length)return btn("err","A warning in your state couldn’t be matched to this place ›");
+  if(n.unsure.length)return btn("err","A warning "+(src.get?"for this country":"in your state")+" couldn’t be matched to this place ›");
   return btn("ok","No current warnings ›");
 }
 
@@ -277,12 +280,12 @@ function showWarnings(){
     window._warnOn=n.on;
     if(!n.on.length)h+="<div class='wn-none'><b>No current warnings"+(w.err||w.stale?" as of "+warnWhen(w.checked)+", and couldn’t check since":n.unsure.length?" that name this place’s areas":" for this place")+".</b></div>";
     if(src.get)n.on.forEach(function(o,i){
-      var x=o.w,wt=warnUSWhat(x);
-      if(o.minor&&i&&!n.on[i-1].minor)h+="<div class='wn-relh' style='margin-top:12px'>Less serious</div>";
-      h+="<button type='button' class='wn-i"+(o.minor?" calm":"")+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(o.name)+"</b><small>"+warnSpan(x)+(o.far?" · mapped area is about "+Math.round(o.far)+" km away":"")+"</small>"+(wt?"<small style='font-weight:600;margin-top:2px'>"+warnEsc(warnMetric(wt))+"</small>":"")+"</span><i>›</i></button>";
+      var x=o.w,wt=src.what(x);
+      if(o.minor&&i&&!n.on[i-1].minor)h+="<div class='wn-relh' style='margin-top:12px'>"+(src.minorName||"Less serious")+"</div>";
+      h+="<button type='button' class='wn-i"+warnCls(o)+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(o.name)+"</b><small>"+warnSpan(x)+(o.far?" · mapped area is about "+Math.round(o.far)+" km away":"")+"</small>"+(wt?"<small style='font-weight:600;margin-top:2px'>"+warnEsc(wt)+"</small>":"")+"</span><i>›</i></button>";
     });
     else n.on.forEach(function(o,i){h+="<button type='button' class='wn-i"+(o.minor?" calm":"")+"' onclick='showWarning("+i+")'><span><b>"+warnEsc(warnLabel(o))+"</b><small>"+(o.where.length&&o.w.ev!=="Riverine Flood"?warnEsc(warnJoin(o.where)):"")+(o.w.to?(o.where.length&&o.w.ev!=="Riverine Flood"?" · u":"U")+"ntil "+warnWhen(o.w.to):"")+"</small></span><i>›</i></button>";});
-    if(n.unsure.length)h+="<div class='wn-none'>Also current in your state, for areas this app can’t match to a place: "+warnEsc(warnJoin(n.unsure.map(warnName).filter(function(x,i,a){return a.indexOf(x)===i;})))+". <a href='"+WARN_LINK+"' target='_blank' rel='noopener'>See the Bureau’s page</a>.</div>";
+    if(n.unsure.length)h+="<div class='wn-none'>Also current in "+(src.get?"this country":"your state")+", for areas this app can’t match to a place: "+warnEsc(warnJoin(n.unsure.map(warnName).filter(function(x,i,a){return a.indexOf(x)===i;})))+". <a href='"+src.link+"' target='_blank' rel='noopener'>See the "+(src.get?"official":"Bureau’s")+" page</a>.</div>";
     h+="<div class='wn-chk'>"+(w.err||w.stale?"Last checked ":"Checked ")+warnWhen(w.checked)+"."+(w.err&&w.why?" "+warnEsc(w.why):"")+"</div>";
   }
   warnPop("Warnings ⚠️",h+warnCredit()+"</div>");
@@ -292,10 +295,11 @@ function showWarning(i){var o=(window._warnOn||[])[i];if(!o)return showWarnings(
 // "From 9:00 am today · until 5:00 pm today"
 function warnSpan(x){var f=x.from&&x.from>Date.now()?"From "+warnWhen(x.from)+" · u":"U";return f+(x.to?"ntil "+warnWhen(x.to):"ntil further notice");}
 // One warning from another country: the list already has all its words
+function warnCls(o){return o.lv?" lv lv"+o.lv:o.minor?" calm":"";}
 function warnViewOther(src,o){
   var x=o.w,t=src.text(x);window._warnShown=o;window._warnFrom=null;window._warnOpen=x.id;
-  warnPop(o.name,"<div class='wn-top"+(o.minor?" calm":"")+"'><b>"+warnEsc(o.name)+"</b><small>"+warnSpan(x)+"</small>"+(x.sent?"<small>Issued "+warnWhen(x.sent)+(x.by?" by "+warnEsc(x.by):"")+"</small>":"")+"</div>"
-    +warnUSNotes(o)+"<div id='warn-full'>"+t+"</div>"+(/\(\d[^()]*(km\/h|mm|cm|\sm|km|°C)\)/.test(t)?"<div class='wn-chk'>Metric figures in brackets were added by this app.</div>":"")
+  warnPop(o.name,"<div class='wn-top"+warnCls(o)+"'><b>"+warnEsc(o.name)+"</b><small>"+warnSpan(x)+"</small>"+(x.sent?"<small>"+(x.upd?"Updated ":"Issued ")+warnWhen(x.sent)+(x.by?" by "+warnEsc(x.by):"")+"</small>":"")+"</div>"
+    +src.notes(o)+"<div id='warn-full'>"+t+"</div>"+(/\(\d[^()]*(km\/h|mm|cm|\sm|km|°C)\)/.test(t)?"<div class='wn-chk'>Metric figures in brackets were added by this app.</div>":"")
     +"<button type='button' class='wn-back' onclick='warnBack()'>‹ All warnings</button>"+warnCredit());
 }
 function warnBack(){var b=window._warnFrom;if(b)warnView(b,null);else showWarnings();}

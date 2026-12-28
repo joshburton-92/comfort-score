@@ -23,7 +23,7 @@ WARN_SRC.us={
       return d.features.map(warnUSRead).filter(Boolean);
     });
   },
-  now:warnUSNow,
+  tuck:true,now:warnUSNow,notes:warnUSNotes,what:function(x){return warnMetric(warnUSWhat(x));},
   text:function(x){return warnUSText([x.desc,x.inst].filter(Boolean).join("\n\n"));}
 };
 
