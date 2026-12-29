@@ -630,7 +630,7 @@ function indPlan(room,fc,aq){
     var C=indStep(m,R,F,eqm,G,kr,1),W=R+(out+m.c-R)*kW,act="closed",note=null;
     var prevAct=hours.length?hours[hours.length-1].act:(curSt==="cool"||curSt==="heat"||(trk&&curSt==="window")?curSt:null),asleep=asleepAt(i);
     if(prevAct!=="cool")curSet=null;   // its present setting lasts until it's next switched off
-    Rc=indStep(m,Rc,Fc,eqm,Gc,kr,1);Fc+=(eqm-Fc)*relax;Gc*=fade;
+    var Rc0=Rc;Rc=indStep(m,Rc,Fc,eqm,Gc,kr,1);Fc+=(eqm-Fc)*relax;Gc*=fade;
     if(asleep&&s>nightEnd){
       night=planNight(s,R);nightEnd=night.end;
       // Never swap a running aircon for air that's warmer than the room
@@ -659,7 +659,7 @@ function indPlan(room,fc,aq){
       if(airs&&(cost(W)<cost(C)-0.05||flush||(keepOpen&&!why))){if(why)note=why;else act="window";}
     }
     var Rn=act==="window"?W:C;
-    if(night&&night.mode==="window"){hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:true,
+    if(night&&night.mode==="window"){hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,Rc0:Rc0,band:band,act:act,note:note,sun:S[i],asleep:true,
       fan:!!(band&&indHas(room,"fan")&&Rn>band.hi+0.2&&out<Rn)});F+=(Rn-F)*soak;G*=fade;onH=0;R=Rn;continue;}
     // What's left for the equipment, in hours someone needs the room
     // Once on, it stays on while the room would drift past your limit with it off. A room that's
@@ -693,7 +693,7 @@ function indPlan(room,fc,aq){
         if(hd){act="heat";if(prevAct!=="heat")hDev=hd;Rn=heatHour(R,F,eqm,C,indHeatHold(room,nb),hDev,onH);}}
     }
     var fanToo=act==="window"&&band&&indHas(room,"fan")&&Rn>band.hi+0.2&&out<Rn;
-    hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,band:band,act:act,note:note,sun:S[i],asleep:asleep,fan:fanToo,
+    hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,Rc0:Rc0,band:band,act:act,note:note,sun:S[i],asleep:asleep,fan:fanToo,
       dev:act==="heat"?hDev:null,hot:!!(aim&&hotDay(i,aim)),care:act==="window"&&out<R?indWinOk(fc,aq,i,true):null});
     if(act==="heat"){onH++;if(indBurns(hDev)&&th.glow)G=(th.heat[hDev]||0)*(1-Math.exp(-onH/0.75));}else{onH=0;G*=fade;}
     if(act==="closed"||act==="fan"||act==="hot"||act==="cold")F+=(eqm-F)*relax;else F+=(Rn-F)*soak;
@@ -929,10 +929,15 @@ function indChart(plan,fc,room){
   var H=plan.hours;if(H.length<3)return"";
   var T=fc.hourly.temperature_2m,i0=H[0].i,PAST=Math.min(24,i0),P=[];
   for(var k=-PAST;k<0;k++){var t=fc.hourly.time[i0+k];if(T[i0+k]==null)continue;P.push({k:k,i:i0+k,t:t,out:T[i0+k],band:indBand(room,t),asleep:indAsleep(room,t)});}
-  var now=Date.now(),rd=(room.readings||[]).filter(function(r){return now-r.t<=PAST*3600000+1800000;})
-    .map(function(r){return{h:(r.t-now)/3600000,tin:r.tin,st:r.st,t:r.t};});
+  // Hours sit on their marks, and "now" part-way along (nf) from the hour that's begun, so readings, switches and the
+  // hour labels all line up. For each hour, vr and vc are the room as that hour starts: R and Rc0. (Rn and Rc are an
+  // hour later.) The first step starts now, not on the hour, so only the rest of it has happened by the next mark.
+  var now=Date.now(),nf=Math.max(0,Math.min(0.98,(now-(Date.parse(H[0].t+":00Z")-(fc.utc_offset_seconds||0)*1000))/3600000));
+  H.forEach(function(h,k){h.vr=k===1?H[0].R+(h.R-H[0].R)*(1-nf):h.R;h.vc=k===1?H[0].Rc0+(h.Rc0-H[0].Rc0)*(1-nf):h.Rc0;});
+  var rd=(room.readings||[]).filter(function(r){return now-r.t<=PAST*3600000+1800000;})
+    .map(function(r){return{h:nf+(r.t-now)/3600000,tin:r.tin,st:r.st,t:r.t};});
   var all=P.concat(H.map(function(h,k){return{k:k,i:h.i,t:h.t,out:h.out,band:h.band,asleep:h.asleep,f:h};}));
-  var vals=[];all.forEach(function(h){vals.push(h.out);if(h.band)vals.push(h.band.lo,h.band.hi);if(h.f)vals.push(h.f.Rn,h.f.Rc);});
+  var vals=[];all.forEach(function(h){vals.push(h.out);if(h.band)vals.push(h.band.lo,h.band.hi);if(h.f)vals.push(h.f.vr,h.f.vc);});
   rd.forEach(function(r){vals.push(r.tin);});
   var lo=Math.floor(Math.min.apply(null,vals))-1,hi=Math.ceil(Math.max.apply(null,vals))+1;
   var pxh=9,x0=16,n=H.length,Wp=x0+(PAST+n-1)*pxh+8,top=26,Ht=176,pb=30,yB=Ht-pb;
@@ -941,7 +946,7 @@ function indChart(plan,fc,room){
   // nights, comfortable range, history tint
   all.forEach(function(h){if(h.asleep)s+="<rect x='"+x(h.k).toFixed(1)+"' y='"+top+"' width='"+(pxh+0.3)+"' height='"+(yB-top)+"' class='ind-night'/>";});
   all.forEach(function(h){if(h.band)s+="<rect x='"+x(h.k).toFixed(1)+"' y='"+y(h.band.hi).toFixed(1)+"' width='"+(pxh+0.3)+"' height='"+(y(h.band.lo)-y(h.band.hi)).toFixed(1)+"' class='ind-band'/>";});
-  if(PAST)s+="<rect x='"+x0+"' y='"+top+"' width='"+(x(0)-x0)+"' height='"+(yB-top)+"' class='ind-past'/><text x='"+(x(0)-4)+"' y='"+(top+9)+"' class='tk' text-anchor='end'>Earlier</text>";
+  if(PAST)s+="<rect x='"+x0+"' y='"+top+"' width='"+(x(nf)-x0).toFixed(1)+"' height='"+(yB-top)+"' class='ind-past'/><text x='"+(x(nf)-4).toFixed(1)+"' y='"+(top+9)+"' class='tk' text-anchor='end'>Earlier</text>";
   for(var v=Math.ceil(lo/5)*5;v<=hi;v+=5)s+="<line x1='"+x0+"' x2='"+(Wp-8)+"' y1='"+y(v).toFixed(1)+"' y2='"+y(v).toFixed(1)+"' class='gl'/>";
   all.forEach(function(h){var hr=parseInt(h.t.slice(11,13),10);if(hr%6!==0)return;
     var lab=hr===0?new Date(Date.parse(h.t.slice(0,10))).toLocaleDateString("en-AU",{weekday:"short",timeZone:"UTC"}):fcHourLabel(fc,h.i);
@@ -949,30 +954,32 @@ function indChart(plan,fc,room){
   // what to do, along the top (future only)
   Object.keys(IND_ACT).forEach(function(a){var A=IND_ACT[a];
     indPeriods(H,a,a==="heat"?4:a==="window"?0:2).forEach(function(p){
-      var xa=x(p.s),xb=x(Math.min(n-1,p.e+1)),wd=xb-xa;if(wd<18){xa=Math.max(x(0),(xa+xb)/2-9);wd=18;}
+      var xa=x(p.s||nf),xb=x(Math.min(n-1,p.e+1)),wd=xb-xa;if(wd<18){xa=Math.max(x(nf),(xa+xb)/2-9);wd=18;}
       s+="<rect x='"+xa.toFixed(1)+"' y='4' width='"+wd.toFixed(1)+"' height='16' rx='5' fill='"+A.c+"' opacity='0.92'/><text x='"+(xa+wd/2).toFixed(1)+"' y='15.5' class='ind-strip' text-anchor='middle'>"+A.e+(wd>=74?" "+A.n:"")+"</text>";});});
   // what was on, from the switches recorded
   var t0p=Math.max(now-PAST*3600000,indTracked(room)||Infinity),ps=t0p<now?indSegs(room,t0p,now):null;
+  // one bar for as long as it was on, even if its setting was changed part-way
+  if(ps)ps=ps.reduce(function(o,z){var p=o[o.length-1];if(p&&p.st===z.st)p.b=z.b;else o.push({a:z.a,b:z.b,st:z.st});return o;},[]);
   if(ps)ps.forEach(function(z){var A=IND_ACT[z.st];if(!A)return;
-    var h0=(t0p-now)/3600000,xa=x(0)+(h0+z.a)*pxh,wd=Math.max(3,(z.b-z.a)*pxh-0.5);
+    var h0=nf+(t0p-now)/3600000,xa=x(h0+z.a),wd=Math.max(3,(z.b-z.a)*pxh-0.5);
     s+="<rect x='"+xa.toFixed(1)+"' y='4' width='"+wd.toFixed(1)+"' height='16' rx='"+Math.min(5,wd/2).toFixed(1)+"' fill='"+A.c+"' opacity='0.55' class='ind-was'/>"+(wd>=16?"<text x='"+(xa+wd/2).toFixed(1)+"' y='15.5' class='ind-strip' text-anchor='middle'>"+A.e+"</text>":"");});
   // outside, past and future
   s+="<path d='"+all.map(function(h,j){return(j?"L":"M")+x(h.k).toFixed(1)+" "+y(h.out).toFixed(1);}).join("")+"' class='ind-out'/>";
-  var path=function(key,cls){return"<path d='"+H.map(function(h,k){return(k?"L":"M")+x(k).toFixed(1)+" "+y(h[key]).toFixed(1);}).join("")+"' class='"+cls+"'/>";};
-  s+=path("Rc","ind-rc")+path("Rn","ind-rn");
+  var path=function(key,cls){return"<path d='"+H.map(function(h,k){return(k?"L":"M")+x(k||nf).toFixed(1)+" "+y(h[key]).toFixed(1);}).join("")+"' class='"+cls+"'/>";};
+  s+=path("vc","ind-rc")+path("vr","ind-rn");
   // your readings, joined up, coloured by what was running
   if(rd.length){
-    if(rd.length>1)s+="<path d='"+rd.map(function(r,j){return(j?"L":"M")+(x(0)+r.h*pxh).toFixed(1)+" "+y(r.tin).toFixed(1);}).join("")+"' class='ind-rdl'/>";
-    rd.forEach(function(r){s+="<circle cx='"+(x(0)+r.h*pxh).toFixed(1)+"' cy='"+y(r.tin).toFixed(1)+"' r='3.6' fill='"+(IND_RCOL[r.st]||"#6a7f95")+"' class='ind-rd'/>";});
+    if(rd.length>1)s+="<path d='"+rd.map(function(r,j){return(j?"L":"M")+x(r.h).toFixed(1)+" "+y(r.tin).toFixed(1);}).join("")+"' class='ind-rdl'/>";
+    rd.forEach(function(r){s+="<circle cx='"+x(r.h).toFixed(1)+"' cy='"+y(r.tin).toFixed(1)+"' r='3.6' fill='"+(IND_RCOL[r.st]||"#6a7f95")+"' class='ind-rd'/>";});
   }
-  s+="<line x1='"+x(0)+"' x2='"+x(0)+"' y1='"+top+"' y2='"+yB+"' class='ind-nowl'/><text x='"+(x(0)+3)+"' y='"+(top+9)+"' class='tk now'>Now</text>";
+  s+="<line x1='"+x(nf).toFixed(1)+"' x2='"+x(nf).toFixed(1)+"' y1='"+top+"' y2='"+yB+"' class='ind-nowl'/><text x='"+(x(nf)+3).toFixed(1)+"' y='"+(top+9)+"' class='tk now'>Now</text>";
   s+="<text x='"+(Wp-8)+"' y='"+(yB+26)+"' class='tk moon' text-anchor='end'>shaded = sleep hours</text>";
   s+="<g id='ind-cur' style='display:none'><line y1='"+top+"' y2='"+yB+"' class='ind-curl'/><circle r='3.5' class='ind-curd'/></g></svg>";
   // temperatures stay put on the left while the chart scrolls
   var ax="<svg viewBox='0 0 26 "+Ht+"' class='ind-axis' id='ind-axis'>";
   for(var v2=Math.ceil(lo/5)*5;v2<=hi;v2+=5)ax+="<text x='24' y='"+(y(v2)+3).toFixed(1)+"' class='tk' style='fill:var(--text-muted)' text-anchor='end'>"+indDeg(v2)+"</text>";
   ax+="</svg>";
-  window._indChart={room:room,H:H,P:P,rd:rd,fc:fc,x0:x0,pxh:pxh,PAST:PAST,n:n,Wp:Wp,Ht:Ht,y:y};
+  window._indChart={room:room,H:H,P:P,rd:rd,fc:fc,x0:x0,pxh:pxh,PAST:PAST,nf:nf,n:n,Wp:Wp,Ht:Ht,y:y};
   return"<div class='ind-sec'>Last 24 hours and next 36</div><div class='ind-read' id='ind-read'>Tap the chart to see any hour. Swipe right for the last 24 hours.</div>"
     +"<div class='ind-cwrap'>"+ax+"<div class='ind-scroll' id='ind-scroll'>"+s+"</div></div>"
     +"<div class='ind-key'><span><i class='k-rn'></i>Room, if you follow the advice</span><span><i class='k-rc'></i>Room, if you do nothing</span><span><i class='k-out'></i>Outside</span>"
@@ -994,10 +1001,10 @@ function indChartBind(){
   function show(ev){
     var r=svg.getBoundingClientRect(),u=(ev.clientX-r.left)/scale;
     var k=Math.round((u-C.x0)/C.pxh)-C.PAST;k=Math.max(-C.PAST,Math.min(C.n-1,k));
-    var g=document.getElementById("ind-cur"),gx=C.x0+(k+C.PAST)*C.pxh,txt,cy;
+    var g=document.getElementById("ind-cur"),gx=C.x0+((k||C.nf)+C.PAST)*C.pxh,txt,cy;
     if(k>=0){
-      var h=C.H[k],A=IND_ACT[h.act];cy=C.y(h.Rn);
-      txt="<b>"+(k===0?"Now":indHr(C.fc,h.i))+"</b> · room <b>"+indDeg(h.Rn)+"</b>"+(Math.abs(h.Rn-h.Rc)>=0.5?" ("+indDeg(h.Rc)+" if you do nothing)":"")
+      var h=C.H[k],A=IND_ACT[h.act];cy=C.y(h.vr);
+      txt="<b>"+(k===0?"Now":indHr(C.fc,h.i))+"</b> · room <b>"+indDeg(h.vr)+"</b>"+(Math.abs(h.vr-h.vc)>=0.5?" ("+indDeg(h.vc)+" if you do nothing)":"")
         +" · outside "+indDeg(h.out)+(A?" · "+A.e+" "+A.n.toLowerCase():h.act==="closed"?" · shut":"")+(h.fan?" + 🌀 fan":"")+(h.asleep?" · 🌙":"");
     }else{
       var ph=null;C.P.forEach(function(q){if(q.k===k)ph=q;});
@@ -1005,7 +1012,7 @@ function indChartBind(){
       cy=near?C.y(near.tin):ph?C.y(ph.out):null;
       var lab=ph?fcHourLabel(C.fc,ph.i)+(fcMin(ph.t)>placeMinNow(C.fc)?" yesterday":""):"";
       txt="<b>"+lab+"</b>"+(ph?" · outside "+indDeg(ph.out):"")
-        +(near?" · you logged <b>"+indDeg1(near.tin)+"</b> at "+new Date(near.t).toLocaleTimeString("en-AU",{hour:"numeric",minute:"2-digit"}).replace(" ","")+" ("+((IND_ST[near.st]||"").toLowerCase()||"closed up")+")":"")+(function(){var tv=Date.now()+k*3600000,tf=indTracked(C.room);if(tf==null||tv<tf)return"";var A=IND_ACT[indMain(indStateAt(indEvents(C.room),tv))];return A?" · "+A.e+" "+A.n.toLowerCase():"";})()+(ph&&ph.asleep?" · 🌙":"");
+        +(near?" · you logged <b>"+indDeg1(near.tin)+"</b> at "+new Date(near.t).toLocaleTimeString("en-AU",{hour:"numeric",minute:"2-digit"}).replace(" ","")+" ("+((IND_ST[near.st]||"").toLowerCase()||"closed up")+")":"")+(function(){var tv=Date.now()+(k-C.nf)*3600000,tf=indTracked(C.room);if(tf==null||tv<tf)return"";var sa=indStateAt(indEvents(C.room),tv),mk=indMain(sa),A=IND_ACT[mk],sv=sa[mk]&&sa[mk].ev;return A?" · "+A.e+" "+A.n.toLowerCase()+(sv&&sv.set!=null?", set to "+indDeg(sv.set):""):"";})()+(ph&&ph.asleep?" · 🌙":"");
     }
     g.style.display="";var ln=g.querySelector("line"),c=g.querySelector("circle");
     ln.setAttribute("x1",gx);ln.setAttribute("x2",gx);c.setAttribute("cx",gx);
