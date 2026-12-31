@@ -350,7 +350,7 @@ function apiError(status){
 //   3. the last Open-Meteo forecast saved on this device for this place (up to 7 days old).
 // The result carries _src ("om", "om-proxy", "met" or "stored") for the source note.
 var FC_SLOW_MS=10000,FC_SWITCH_MS=20000,FC_ALT_MS=15000,FC_STORE_MAX=3,FC_STORE_DAYS=7;
-var FC_HOURLY="temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_gusts_10m,precipitation,weather_code,uv_index,cape,lifted_index";
+var FC_HOURLY="temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_gusts_10m,precipitation,weather_code,uv_index,cape,lifted_index,snowfall";
 var FC_DAILY="sunrise,sunset,weather_code,precipitation_sum,precipitation_hours,snowfall_sum,wind_speed_10m_max,temperature_2m_max,temperature_2m_min";
 function omQuery(lat,lon,curVars){
   return"latitude="+lat+"&longitude="+lon+"&current="+curVars+"&hourly="+FC_HOURLY+"&daily="+FC_DAILY
@@ -370,6 +370,18 @@ function fetchJSONTimeout(url,ms,ctl){
 // snow loses its snowfall total and snow icon.
 var SNOW_WB_MAX=2,SNOW_TO_RAIN={71:61,73:63,75:65,77:61,85:80,86:82};
 function fcSnowOk(t,dp){if(t==null)return true;if(dp==null)return t<=4;return wetBulb(t,dp)<=SNOW_WB_MAX;}
+// Snow in one forecast hour, cm. Forecasts saved before hourly snowfall was fetched go by the
+// weather code, and only when it's freezing: near 2° that code can be mostly rain.
+function fcSnowCm(H,i){
+  if(H.snowfall&&H.snowfall[i]!=null)return H.snowfall[i];
+  return SNOW_TO_RAIN[(H.weather_code||[])[i]]!==undefined&&(H.temperature_2m||[])[i]<=0.5?((H.precipitation||[])[i]||0)*0.7:0;
+}
+// Split a total into rain and snow. The total already includes the snow, melted (Open-Meteo: 7 cm of snow = 10 mm of
+// water), so only what's left over fell as rain. Beside snow, the last scrap is just rounding.
+function fcRainSnow(mm,cm){
+  mm=mm||0;cm=cm>=0.05?cm:0;var r=Math.max(0,mm-cm/0.7);if(cm&&r<Math.max(0.15,mm*0.02))r=0;
+  return{rain:r,snow:cm,mostlySnow:cm/0.7>=r};
+}
 function fcFixSnow(d){
   try{
     if(!d||!d.hourly||!d.hourly.weather_code||!d.hourly.time)return d;
@@ -377,16 +389,20 @@ function fcFixSnow(d){
     for(var i=0;i<H.time.length;i++){
       var ok=fcSnowOk(T[i],DP[i]),day=H.time[i].slice(0,10);
       if(ok&&(P[i]>0||SNOW_TO_RAIN[c[i]]!==undefined))cold[day]=1;
-      if(!ok&&SNOW_TO_RAIN[c[i]]!==undefined)c[i]=SNOW_TO_RAIN[c[i]];
+      if(!ok&&H.snowfall&&H.snowfall[i]>0)H.snowfall[i]=0;
+      // An hour labelled snow that's mostly rain is a rainy hour
+      if((!ok||H.snowfall&&H.snowfall[i]!=null&&P[i]>0&&H.snowfall[i]/0.7<P[i]/2)&&SNOW_TO_RAIN[c[i]]!==undefined)c[i]=SNOW_TO_RAIN[c[i]];
     }
     var cu=d.current;
     if(cu&&SNOW_TO_RAIN[cu.weather_code]!==undefined&&!fcSnowOk(cu.temperature_2m,cu.dew_point_2m))cu.weather_code=SNOW_TO_RAIN[cu.weather_code];
     var D=d.daily;
     if(D&&D.time)for(var j=0;j<D.time.length;j++){
-      var dy=D.time[j];if(cold[dy])continue;
-      if(D.snowfall_sum&&D.snowfall_sum[j]>0)D.snowfall_sum[j]=0;
+      var dy=D.time[j];
+      if(H.snowfall&&D.snowfall_sum){var sm=0,nh=0;for(var q=0;q<H.time.length;q++)if(H.time[q].slice(0,10)===dy&&H.snowfall[q]!=null){sm+=H.snowfall[q];nh++;}if(nh>=20)D.snowfall_sum[j]=Math.round(sm*100)/100;}
+      if(cold[dy]&&!(H.snowfall&&D.snowfall_sum&&D.precipitation_sum&&D.precipitation_sum[j]>0&&D.snowfall_sum[j]/0.7<D.precipitation_sum[j]/2))continue;
+      if(!cold[dy]&&D.snowfall_sum&&D.snowfall_sum[j]>0)D.snowfall_sum[j]=0;
       if(D.weather_code&&SNOW_TO_RAIN[D.weather_code[j]]!==undefined){
-        var w=null;for(var k=0;k<H.time.length;k++)if(H.time[k].slice(0,10)===dy&&c[k]!=null&&(w==null||c[k]>w))w=c[k];
+        var w=null;for(var k=0;k<H.time.length;k++)if(H.time[k].slice(0,10)===dy&&c[k]!=null&&!(cold[dy]&&SNOW_TO_RAIN[c[k]]!==undefined)&&(w==null||c[k]>w))w=c[k];
         D.weather_code[j]=w!=null?w:SNOW_TO_RAIN[D.weather_code[j]];
       }
     }
@@ -543,6 +559,7 @@ function metToOm(m,lat,lon){
     H.temperature_2m.push(r1d(r.t));H.relative_humidity_2m.push(r.rh==null?null:Math.round(r.rh));H.dew_point_2m.push(r1d(r.dp));
     H.wind_speed_10m.push(r1d(r.w));H.wind_gusts_10m.push(r1d(r.g));H.precipitation.push(r.p==null?0:Math.round(r.p*10)/10);
     H.weather_code.push(r.c);H.uv_index.push(r.uv==null?null:Math.round(r.uv*10)/10);H.cape.push(null);H.lifted_index.push(null);
+    H.snowfall.push(((r.c>=71&&r.c<=77)||r.c===85||r.c===86||(r.p>0&&r.t!=null&&r.t<=0.5))?Math.round((r.p||0)*7)/10:0);
   });
   // Daily summaries from the hourly rows
   var D={time:[]};FC_DAILY.split(",").forEach(function(k){D[k]=[];});
@@ -554,7 +571,7 @@ function metToOm(m,lat,lon){
     var v=function(k){return ix.map(function(q){return H[k][q];}).filter(function(x){return x!=null;});};
     var mx=function(a){return a.length?Math.max.apply(null,a):null;},mn=function(a){return a.length?Math.min.apply(null,a):null;};
     var pr=v("precipitation"),snow=0;
-    ix.forEach(function(q){var c=H.weather_code[q],tt=H.temperature_2m[q];if((c>=71&&c<=77)||c===85||c===86||(H.precipitation[q]>0&&tt!=null&&tt<=0.5))snow+=(H.precipitation[q]||0)*0.7;});
+    ix.forEach(function(q){snow+=H.snowfall[q]||0;});
     var st=sunTimesLocal(lat,lon,day,off);
     D.time.push(day);D.sunrise.push(st[0]);D.sunset.push(st[1]);
     D.weather_code.push(mx(v("weather_code")));

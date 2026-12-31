@@ -731,11 +731,15 @@ function fcTileBody(fc,dateStr,hi,hiCol,hiTime,lo,loCol){
   var g=function(a){return(i>=0&&a&&a[i]!=null)?a[i]:null;};
   var tx=g(d.temperature_2m_max),tn=g(d.low_after)!=null?g(d.low_after):g(d.temperature_2m_min),rn=g(d.precipitation_sum),sn=g(d.snowfall_sum),wx=g(d.wind_speed_10m_max);
   var t=function(c){return String(Math.round(toDisp(c))).replace("-","\u2212")+"\u00B0";};
-  var rain=sn!=null&&sn>=0.5?"\u2744\uFE0F "+sn.toFixed(1)+"cm":rn!=null&&rn>=0.2?"\uD83C\uDF27\uFE0F "+(rn<10?rn.toFixed(1):Math.round(rn))+"mm":"No rain";
+  // Rain and snow each get a line on a mixed day, the bigger one first
+  var rs=fcRainSnow(rn,sn),wet=[];
+  if(rs.rain>=0.2)wet.push("\uD83C\uDF27\uFE0F "+(rs.rain<9.95?rs.rain.toFixed(1):Math.round(rs.rain))+"mm");
+  if(rs.snow)wet[rs.mostlySnow?"unshift":"push"]("\u2744\uFE0F "+(rs.snow<9.95?rs.snow.toFixed(1):Math.round(rs.snow))+"cm");
+  if(!wet.length)wet.push("No rain");
   return(tx!=null&&tn!=null?"<div class='fc-temps'><span class='fc-tmax'>"+t(tx)+"</span><span class='fc-tmin'>"+t(tn)+"</span></div>":"")
     +"<div class='fc-scores'><span style='color:"+hiCol+"'>\u2191"+hi+"</span><span style='color:"+loCol+"'>\u2193"+lo+"</span></div>"
     +"<div class='fc-hitime'>best "+hiTime+"</div>"
-    +"<div class='fc-meta'>"+rain+"</div>"
+    +wet.map(function(x){return"<div class='fc-meta'>"+x+"</div>";}).join("")
     +(wx!=null?"<div class='fc-meta'>\uD83D\uDCA8 "+Math.round(wx)+" km/h</div>":"");
 }
 function render7Day(fc){
@@ -875,10 +879,13 @@ var dispLayers=(hasRain||hasWindRain)?Math.max(0,baseDispLayers-1):baseDispLayer
   var layerWord=dispLayers===1?"layer":"layers";
   var wearNc=ww.layers===0?"#c07020":ww.layers<=1?"#2a9a60":ww.layers<=3?"#2a7fa8":"#5a4aaa";
   var outerLine=justGetWet?"Honestly, just get wet \uD83C\uDF27\uFE0F":hasWindRain?"+ 1 wind/rainproof jacket":hasRain?"+ 1 rain jacket":"";
-  var rainStr=rain2h>=0.05?rain2h.toFixed(1)+"mm":"—";
+  var rs3=fcRainSnow(rain2h,fcSnowCm(fc.hourly,idx)+(idx+1<fc.hourly.time.length?fcSnowCm(fc.hourly,idx+1):0)),wet3=[];
+  if(rs3.rain>=0.05)wet3.push(rs3.rain.toFixed(1)+"mm");
+  if(rs3.snow)wet3.push("\u2744\uFE0F "+rs3.snow.toFixed(1)+"cm");
+  var rainStr=wet3.join(" + ")||"—";
   var body="<div class='washing-reason'>"
     +"<div style='font-size:15px;font-weight:800;color:"+nc+";margin-bottom:6px'>"+r.score+" \u2014 "+si.label+(r.sleep?" <span style='font-size:12px;color:var(--text-muted)'>\uD83C\uDF19 sleep comfort</span>":"")+"</div>"
-    +"<div style='margin-bottom:8px'>\uD83C\uDF21\uFE0F "+toDisp(t).toFixed(1)+unitSym()+" &nbsp;\u00B7&nbsp; \uD83D\uDCA7 DP "+toDisp(dp).toFixed(1)+unitSym()+" &nbsp;\u00B7&nbsp; \uD83D\uDCA8 "+Math.round(w)+" km/h &nbsp;\u00B7&nbsp; \uD83C\uDF27\uFE0F "+rainStr+"</div>"
+    +"<div style='margin-bottom:8px'>\uD83C\uDF21\uFE0F "+toDisp(t).toFixed(1)+unitSym()+" &nbsp;\u00B7&nbsp; \uD83D\uDCA7 DP "+toDisp(dp).toFixed(1)+unitSym()+" &nbsp;\u00B7&nbsp; \uD83D\uDCA8 "+Math.round(w)+" km/h &nbsp;\u00B7&nbsp; "+(rs3.snow&&rs3.rain<0.05?"":"\uD83C\uDF27\uFE0F ")+rainStr+"</div>"
     +(annHtml?"<div style='margin-bottom:10px'>"+annHtml+"</div>":"")
                 +"<div style='border-top:1px solid var(--divider);padding-top:10px'>"
     +"<div style='font-size:10px;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:6px'>What to wear</div>"
@@ -909,135 +916,152 @@ var NARR_WORDS=[{min:95,w:"glorious"},{min:91,w:"beautiful"},{min:81,w:"comforta
 function narrCap(t){return t.charAt(0).toUpperCase()+t.slice(1);}
 function narrArticle(w){return /^[aeiou]/i.test(w)?"an":"a";}
 function narrLabelList(a){return a.length>1?a.slice(0,-1).join(", ")+" and "+a[a.length-1]:a[0];}
-// Peak-wind wording for a single period, in Beaufort terms. Only a fresh breeze
-// (29 km/h) or more is worth a mention; lighter winds are left to the pills.
-function narrWindWord(mx,s){
-  if(mx===null||mx===undefined||mx<29)return"";
-  return windPhrase(mx);
+// Everything below goes by what the hours actually hold (how much rain and snow, for how long, how the temperature,
+// humidity and wind change), not just the forecast's label for the weather.
+// Only a fresh breeze (29 km/h) or more is worth a mention, or strong gusts in a lighter wind; the rest is left to the pills.
+function narrWindWord(mx,gust){
+  if(mx!=null&&mx>=29)return windPhrase(mx);
+  return gust!=null&&gust>=50?"strong gusts":"";
 }
-function narrWxClass(code){
-  if(code===null||code===undefined)return{r:2,adj:"partly cloudy",nadj:"partly cloudy",p:false};
-  if(code>=95)return{r:8,adj:"stormy",nadj:"stormy",p:true};
-  if(code>=85&&code<=86)return{r:7,adj:"snowy",nadj:"snowy",p:true};
-  if(code>=80&&code<=82)return{r:6,adj:"showery",nadj:"showery",p:true};
-  if(code>=71&&code<=77)return{r:7,adj:"snowy",nadj:"snowy",p:true};
-  if(code>=66&&code<=67)return{r:7,adj:"icy",nadj:"icy",p:true};
-  if(code>=61&&code<=65)return{r:6,adj:"rainy",nadj:"rainy",p:true};
-  if(code>=56&&code<=57)return{r:5,adj:"sleety",nadj:"sleety",p:true};
-  if(code>=51&&code<=55)return{r:5,adj:"drizzly",nadj:"drizzly",p:true};
-  if(code>=45&&code<=48)return{r:4,adj:"foggy",nadj:"foggy",p:false};
-  if(code===3)return{r:3,adj:"overcast",nadj:"overcast",p:false};
-  if(code===2)return{r:2,adj:"partly cloudy",nadj:"partly cloudy",p:false};
-  if(code===1)return{r:1,adj:"mostly sunny",nadj:"mostly clear",p:false};
-  return{r:0,adj:"sunny",nadj:"clear",p:false};
+// How the sky looks when it's dry. r: how grey or wet, for choosing "clearing", "easing" or "turning"
+function narrSky(code){
+  if(code===3)return{r:3,adj:"overcast",nadj:"overcast"};
+  if(code===1)return{r:1,adj:"mostly sunny",nadj:"mostly clear"};
+  if(code===0)return{r:0,adj:"sunny",nadj:"clear"};
+  return{r:2,adj:"partly cloudy",nadj:"partly cloudy"};
 }
-function narrPeriods(slots,tz,hcodes,precips,onlyFuture){
-  var defs=[{lo:6,hi:11,label:"morning",night:false},{lo:12,hi:17,label:"afternoon",night:false},{lo:18,hi:22,label:"evening",night:true}];
-  var nowMs=Date.now(),out=[];
-  for(var p=0;p<defs.length;p++){
-        var d=defs[p],ts=0,ds=0,ws=0,wmx=-1,sc=0,n=0,rain=0,counts={},codes={};
-    for(var i=0;i<slots.length;i++){
-      var sl=slots[i];
-      if(sl.temp===null||sl.dp===null||sl.wind===null)continue;
-      if(onlyFuture&&sl.utcMs<nowMs-1800000)continue;
-      var lh=parseInt(new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"2-digit",hour12:false}).format(new Date(sl.utcMs)),10);
-      if(lh===24)lh=0;
-      if(lh<d.lo||lh>d.hi)continue;
-            ts+=sl.temp;ds+=sl.dp;ws+=sl.wind;if(sl.wind>wmx)wmx=sl.wind;sc+=calc(sl.temp,sl.dp,sl.wind,sl.rain).score;n++;
-      rain+=(precips[sl.idx]||0);
-      var c=hcodes[sl.idx];
-      if(c!==undefined&&c!==null){var cl=narrWxClass(c);if(!counts[cl.adj])counts[cl.adj]=0;counts[cl.adj]++;codes[cl.adj]=cl;}
-    }
-    if(n<2)continue;
-    var best=null,bestN=0,worst=null;
-    for(var k in counts){
-      if(counts[k]>bestN){bestN=counts[k];best=codes[k];}
-      if(codes[k].p&&counts[k]>=2&&(!worst||codes[k].r>worst.r))worst=codes[k];
-    }
-    var cls=worst||best||narrWxClass(null);
-    if(cls.p&&rain<0.1)cls={r:3,adj:"mostly cloudy",nadj:"mostly cloudy",p:false};
-        out.push({label:d.label,night:d.night,t:ts/n,dp:ds/n,w:ws/n,wx:wmx,score:Math.round(sc/n),rain:rain,cls:cls,n:n});
+// One part of the day in a word or two. q: {n hours, rain mm, snow cm, wet hours, peak mm/h, storm, fog, ice, shower
+// and drizzle hours, sky code, wind}. notes: smaller things worth a "with …"
+function narrWeather(q){
+  var melt=q.snow/0.7,tot=q.rain+melt,share=tot>0?melt/tot:0,w=null,notes=[],W=function(r,a){return{r:r,adj:a,nadj:a,p:true};};
+  if(q.storm>=2||q.storm&&tot>=1)w=W(9,"stormy");
+  else if(q.storm)notes.push("a possible storm");
+  if(!w&&tot>=0.2){
+    if(q.ice>=2||q.ice&&q.ice>=q.wet/2)w=W(8,"icy");
+    else if(share>=0.75)w=q.snow>=0.5&&q.wind>=50?W(8.5,"blizzardy"):q.snow>=5?W(8,"very snowy"):q.snow>=0.5?W(7,"snowy"):W(5.5,"lightly snowy");
+    else if(share>=0.25)w=W(7,"sleety");
+    else if(tot>=20)w=W(8,"soaking wet");
+    else if(tot>=12||tot>=6&&q.peak>=3||q.peak>=6)w=W(7,"very wet");
+    else if(tot<0.5&&q.wet<=1){notes.push("the odd spot of rain");}
+    else if(tot<1.5&&q.peak<0.7&&q.shower<q.wet/2)w=W(4.5,"drizzly");
+    else if(q.shower>=q.wet/2||q.wet<=q.n/2)w=W(5.5,"showery");
+    else w=W(6,"rainy");
   }
+  if(w&&share<0.25&&q.snow>=0.05)notes.push("a little snow");
+  if(!w)w=q.fog>=q.n/2?{r:4,adj:"foggy",nadj:"foggy"}:narrSky(q.sky);
+  if(w.adj!=="foggy"&&q.fog>=1&&q.fogEarly)notes.push("early fog");
+  return{r:w.r,adj:w.adj,nadj:w.nadj,p:!!w.p,notes:notes};
+}
+function narrHours(slots,tz,fc,onlyFuture){
+  var H=fc.hourly,now=Date.now(),f=new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"2-digit",hour12:false}),out=[];
+  slots.forEach(function(sl){
+    if(sl.temp===null||sl.dp===null||sl.wind===null||onlyFuture&&sl.utcMs<now-1800000)return;
+    var h=parseInt(f.format(new Date(sl.utcMs)),10)%24,mm=(H.precipitation||[])[sl.idx]||0,rs=fcRainSnow(mm,fcSnowCm(H,sl.idx));
+    out.push({h:h,t:sl.temp,d:sl.dp,w:sl.wind,g:(H.wind_gusts_10m||[])[sl.idx],mm:mm,rain:rs.rain,snow:fcSnowCm(H,sl.idx),c:(H.weather_code||[])[sl.idx],score:calc(sl.temp,sl.dp,sl.wind,sl.rain).score});
+  });
   return out;
 }
-function dayNarrative(slots,tz,hcodes,precips,isToday){
-  var ps=narrPeriods(slots,tz,hcodes,precips,!!isToday);
+function narrPeriods(hrs){
+  var out=[];
+  [{lo:6,hi:11,label:"morning"},{lo:12,hi:17,label:"afternoon"},{lo:18,hi:22,label:"evening",night:true}].forEach(function(d){
+    var a=hrs.filter(function(x){return x.h>=d.lo&&x.h<=d.hi;}),n=a.length;if(n<2)return;
+    var sum=function(k){return a.reduce(function(s,x){return s+x[k];},0);},cnt=function(f){return a.filter(f).length;},mx=function(k){return a.reduce(function(m,x){return x[k]!=null&&x[k]>m?x[k]:m;},-99);};
+    var sky={},best=null;a.forEach(function(x){if(x.c!=null&&x.c<=3){sky[x.c]=(sky[x.c]||0)+1;if(best===null||sky[x.c]>sky[best])best=x.c;}});
+    var snow=sum("snow"),mm=sum("mm"),fog=a.filter(function(x){return x.c>=45&&x.c<=48;});
+    var q={n:n,rain:Math.max(0,mm-snow/0.7),snow:snow,wet:cnt(function(x){return x.mm>=0.1;}),peak:mx("mm"),storm:cnt(function(x){return x.c>=95;}),
+      fog:fog.length,fogEarly:fog.length&&fog[0].h<=8,ice:cnt(function(x){return x.mm>=0.1&&(x.c===56||x.c===57||x.c===66||x.c===67);}),
+      shower:cnt(function(x){return x.c>=80&&x.c<=86;}),sky:best===null?(mm>0?3:2):best,wind:mx("w")};
+    var wx=narrWeather(q),wind=narrWindWord(mx("w"),mx("g"));if(wind)wx.notes.push(wind);
+    out.push({label:d.label,night:!!d.night,t:sum("t")/n,tx:mx("t"),dp:sum("d")/n,score:Math.round(sum("score")/n),mm:mm,cls:wx,n:n});
+  });
+  return out;
+}
+var NARR_TEMPS=["bitterly cold","freezing","cold","chilly","cool","mild","warm","hot","sweltering"];
+function narrTemp(t,s){return t>=s.thi+16?8:t>=s.thi+10?7:t>=s.thi+2?6:t>=s.tlo?5:t>=s.tlo-5?4:t>=Math.max(1,s.tlo-12)?3:t>=0?2:t>=-8?1:0;}
+function narrHumid(t,d,s){
+  var gap=t-d;
+  if(d>=24)return"oppressive";if(d>=20)return"muggy";
+  if(d>=s.dp+3)return t<s.tlo&&gap<4?"damp":"humid";
+  if(t<s.tlo&&gap<3)return"damp";
+  return t<=1?"":d<=0?"very dry":d<=5?"dry":"";
+}
+function narrHr(h){h=(h+24)%24;return h===0?"midnight":h===12?"midday":(h%12)+(h<12?"am":"pm");}
+// Temperature and humidity, and how they change through the day
+function narrFeel(ps,hrs,s){
+  var pk=ps[0],n=0,mt=0,md=0;ps.forEach(function(p){if(p.t>pk.t)pk=p;mt+=p.t*p.n;md+=p.dp*p.n;n+=p.n;});mt/=n;md/=n;
+  var first=ps[0],last=ps[ps.length-1],K=function(p){return narrTemp(p.t,s);},W=function(k){return NARR_TEMPS[k];},hum=narrHumid(mt,md,s),txt;
+  // A cool change: at least 7 degrees in three hours, most of it at once. An ordinary evening cools steadily.
+  var chg=null;hrs.forEach(function(x,i){var y=hrs[i+3];if(!y||y.h-x.h!==3||x.h<9||x.h>17)return;var dr=x.t-y.t;if(dr>=7&&(!chg||dr>chg.d)){
+    var at=i,st=0;for(var j=i;j<i+3;j++)if(hrs[j].t-hrs[j+1].t>st){st=hrs[j].t-hrs[j+1].t;at=j+1;}if(st>=3.5)chg={d:dr,h:hrs[at].h,t:x.t};}});
+  if(ps.length>1&&K(pk)-K(first)>=2)txt=W(K(first))+(first.label==="morning"?" at first, ":" in the "+first.label+", ")+W(K(pk))+" by the "+pk.label;
+  else if(ps.length>1&&!chg&&K(pk)-K(last)>=2)txt=W(K(pk))+", turning "+W(K(last))+" by the "+last.label;
+  else txt=W(narrTemp(pk.t>=s.thi?pk.t:mt,s));
+  // Humidity that arrives or leaves says more than the day's average
+  var sticky=function(p){return/oppressive|muggy|humid/.test(narrHumid(p.t,p.dp,s));},hf=narrHumid(first.t,first.dp,s),hl=narrHumid(last.t,last.dp,s);
+  var tail=ps.length>1&&sticky(first)&&!sticky(last)&&first.dp-last.dp>=4?hf+" early, then drier":ps.length>1&&!sticky(first)&&sticky(last)&&last.dp-first.dp>=4?"turning "+hl+" by the "+last.label:"";
+  if(tail)txt+=/,/.test(txt)?". "+narrCap(tail):", "+tail;
+  else if(hum)txt+=/,/.test(txt)?", and "+hum:" and "+hum;
+  txt=narrCap(txt)+".";
+  if(chg){var by=Math.round(useFahrenheit?chg.d*1.8:chg.d)+"° in three hours.";txt+=chg.t>=s.tlo?" A cool change around "+narrHr(chg.h)+" drops it "+by:" Turning sharply colder around "+narrHr(chg.h)+", down "+by;}
+  return txt;
+}
+// When it's wet, if that's only part of the day, and when it's heaviest
+function narrTiming(hrs){
+  var a=hrs.filter(function(x){return x.h>=6&&x.h<=22;}),wet=[],mm=0,melt=0,pk=null;
+  a.forEach(function(x,i){if(x.mm>=0.2){wet.push(i);}mm+=x.mm;melt+=x.snow/0.7;if(!pk||x.mm>pk.mm)pk=x;});
+  if(mm<1||!wet.length||a.length<4)return"";
+  var f=wet[0],l=wet[wet.length-1],span=l-f+1,share=melt/mm,gappy=wet.length/span<0.7||share<0.25&&wet.filter(function(i){return a[i].c>=80&&a[i].c<=82;}).length>wet.length/2;
+  var what=share>=0.75?(gappy?"Snow at times":"Snow"):share>=0.25?"Rain and snow":gappy?"Showers":"Rain",from=f>0,to=l<a.length-1,txt="";
+  if(span<=1)txt=(share>=0.25?what:a[f].c>=95?"Rain":"A shower")+" around "+narrHr(a[f].h);
+  else if(from&&to)txt=what+" from about "+narrHr(a[f].h)+" to "+narrHr(a[l].h+1);
+  else if(from)txt=what+" from about "+narrHr(a[f].h);
+  else if(to)txt=what+" until about "+narrHr(a[l].h+1);
+  if(span>=4&&pk.mm>=2&&pk.mm>=1.6*mm/wet.length)txt=(txt?txt+", heaviest":share>=0.75?"Heaviest snow":"Heaviest")+" around "+narrHr(pk.h);
+  return txt?" "+txt+".":"";
+}
+function dayNarrative(slots,tz,fc,isToday){
+  var hrs=narrHours(slots,tz,fc,!!isToday),ps=narrPeriods(hrs);
   if(!ps.length)return null;
-  var s=gs(),i;
+  var s=gs(),i,tot=0,tn=0,mn=999,mx=-1,bestP=ps[0],wetTot=0;
   // 1 — comfort verdict
-  var tot=0,tn=0,mn=999,mx=-1,bestP=ps[0],mt=0,md=0,mw=0;
-  for(i=0;i<ps.length;i++){
-    tot+=ps[i].score*ps[i].n;tn+=ps[i].n;
-    mt+=ps[i].t*ps[i].n;md+=ps[i].dp*ps[i].n;mw+=ps[i].w*ps[i].n;
-    if(ps[i].score<mn)mn=ps[i].score;
-    if(ps[i].score>mx){mx=ps[i].score;bestP=ps[i];}
-  }
-  var mean=Math.round(tot/Math.max(1,tn));
-  mt=mt/Math.max(1,tn);md=md/Math.max(1,tn);mw=mw/Math.max(1,tn);
-  var pk=-99,totRain=0;
-  for(i=0;i<ps.length;i++){if(ps[i].t>pk)pk=ps[i].t;totRain+=ps[i].rain;}
-  var wi=0;while(wi<NARR_WORDS.length-1&&mean<NARR_WORDS[wi].min)wi++;
-  if(totRain>=8)wi=Math.max(wi,5);else if(totRain>=2)wi=Math.max(wi,2);
-  var word=NARR_WORDS[wi].w;
-  var spanN=ps.length>=3?"day":ps.map(function(p){return p.label;}).join(" and ");
+  ps.forEach(function(p){tot+=p.score*p.n;tn+=p.n;wetTot+=p.mm;if(p.score<mn)mn=p.score;if(p.score>mx){mx=p.score;bestP=p;}});
+  var mean=Math.round(tot/Math.max(1,tn)),wi=0;while(wi<NARR_WORDS.length-1&&mean<NARR_WORDS[wi].min)wi++;
+  if(wetTot>=8)wi=Math.max(wi,5);else if(wetTot>=2)wi=Math.max(wi,2);
+  var word=NARR_WORDS[wi].w,spanN=ps.length>=3?"day":ps.map(function(p){return p.label;}).join(" and ");
   var s1=narrCap(narrArticle(word)+" "+word+" "+spanN)+".";
   if(ps.length>1&&(mx-mn)>=20)s1+=" Best in the "+bestP.label+".";
-  // 2 — character
-  var ct=pk>=s.thi?pk:mt;
-  var tw=ct>=s.thi+16?"sweltering":ct>=s.thi+10?"hot":ct>=s.thi+2?"warm":ct>=s.tlo?"mild":ct>=s.tlo-5?"cool":ct>=s.tlo-12?"chilly":ct>=-2?"cold":"bitterly cold";
-  var gap=mt-md,hw="";
-  if(md>=24)hw="oppressive";
-  else if(md>=20)hw="muggy";
-  else if(md>=s.dp+3)hw=(mt<s.tlo&&gap<4)?"damp":"humid";
-  else if(mt<s.tlo&&gap<3)hw="damp";
-  else if(md<=0)hw="very dry";
-  else if(md<=5)hw="dry";
-  var parts=[tw];if(hw)parts.push(hw);
-  var s2=narrCap(parts.length===1?parts[0]:parts.slice(0,-1).join(", ")+" and "+parts[parts.length-1])+".";
-    // 3 — how the weather moves through the day, with noteworthy wind folded in
+  // 2 — temperature and humidity
+  var s2=narrFeel(ps,hrs,s);
+  // 3 — how the weather moves through the day, with wind and smaller things folded in
   var runs=[];
-  for(i=0;i<ps.length;i++){
-    var last=runs.length?runs[runs.length-1]:null;
-    if(last&&last.r===ps[i].cls.r){last.labels.push(ps[i].label);last.idx.push(i);if(!ps[i].night)last.allNight=false;}
-    else runs.push({r:ps[i].cls.r,cls:ps[i].cls,labels:[ps[i].label],idx:[i],allNight:ps[i].night,wind:""});
-  }
-  var wgroups=[],wmap={};
-  for(i=0;i<ps.length;i++){
-    var pw=narrWindWord(ps[i].wx,s);
-    if(!pw)continue;
-    if(!wmap[pw]){wmap[pw]={word:pw,labels:[],idx:[]};wgroups.push(wmap[pw]);}
-    wmap[pw].labels.push(ps[i].label);wmap[pw].idx.push(i);
-  }
-  // A wind group whose periods exactly match a weather run folds into that run's
-  // adjective; anything else trails the sentence as its own clause.
-  var wclauses=[];
-  for(i=0;i<wgroups.length;i++){
-    var g=wgroups[i],hit=null;
-    for(var ri=0;ri<runs.length;ri++)if(runs[ri].idx.join()===g.idx.join()){hit=runs[ri];break;}
-    if(hit)hit.wind=g.word;
-    else{
-      var contig=g.idx.length>1&&g.idx[g.idx.length-1]-g.idx[0]===g.idx.length-1;
-      wclauses.push(g.word+(contig?" through the ":" in the ")+narrLabelList(g.labels));
-    }
-  }
-  function rAdj(rn){return rn.allNight?rn.cls.nadj:rn.cls.adj;}
-  function rW(rn){return rn.wind?" with "+rn.wind:"";}
-  function rLbl(rn){return narrLabelList(rn.labels);}
-  var s3;
-  if(runs.length===1){
-    s3=ps.length>=3?narrCap(rAdj(runs[0]))+rW(runs[0])+" all day.":narrCap(rAdj(runs[0]))+" through the "+rLbl(runs[0])+rW(runs[0])+".";
-  }else if(runs.length===2){
-    var a1=rAdj(runs[0]),a2=rAdj(runs[1]),c1=rW(runs[0])?",":"";
-    if(runs[1].r<runs[0].r)s3=narrCap(narrArticle(a1)+" "+a1+" "+rLbl(runs[0]))+rW(runs[0])+c1+(runs[1].cls.p?" easing to ":" clearing to ")+narrArticle(a2)+" "+a2+" "+rLbl(runs[1])+rW(runs[1])+".";
-    else s3=narrCap(narrArticle(a1)+" "+a1+" "+rLbl(runs[0]))+rW(runs[0])+c1+" turning "+a2+" in the "+rLbl(runs[1])+rW(runs[1])+".";
-  }else{
-    s3=narrCap(narrArticle(rAdj(runs[0]))+" "+rAdj(runs[0])+" "+rLbl(runs[0]))+rW(runs[0])+", "+rAdj(runs[1])+" by the "+rLbl(runs[1])+rW(runs[1])+", then "+rAdj(runs[2])+" for the "+rLbl(runs[2])+rW(runs[2])+".";
-  }
-  if(wclauses.length){
-    var wj=wclauses.join(" and ");
-    if(wclauses.length>1)for(i=0;i<wclauses.length;i++)if(wclauses[i].indexOf(" and ")>-1){wj=wclauses.slice(0,-1).join(", ")+", and "+wclauses[wclauses.length-1];break;}
+  ps.forEach(function(p,k){
+    var last=runs[runs.length-1];
+    if(last&&last.cls.adj===p.cls.adj){last.labels.push(p.label);last.idx.push(k);if(!p.night)last.allNight=false;}
+    else runs.push({cls:p.cls,labels:[p.label],idx:[k],allNight:p.night,notes:[]});
+  });
+  var groups=[],map={};
+  ps.forEach(function(p,k){p.cls.notes.forEach(function(w){if(!map[w]){map[w]={word:w,labels:[],idx:[]};groups.push(map[w]);}map[w].labels.push(p.label);map[w].idx.push(k);});});
+  // One that covers exactly the same part of the day as the weather joins it; anything else gets its own clause at the end
+  var clauses=[];
+  groups.forEach(function(g){
+    var hit=runs.filter(function(r){return r.idx.join()===g.idx.join();})[0];
+    if(hit)hit.notes.push(g.word);
+    else clauses.push(g.word+(g.idx.length>1&&g.idx[g.idx.length-1]-g.idx[0]===g.idx.length-1?" through the ":" in the ")+narrLabelList(g.labels));
+  });
+  var A=function(r){return r.allNight?r.cls.nadj:r.cls.adj;},N=function(r){return r.notes.length?" with "+narrLabelList(r.notes):"";},L=function(r){return narrLabelList(r.labels);},s3;
+  var head=function(r){return narrCap(narrArticle(A(r))+" "+A(r)+" "+L(r))+N(r);};
+  if(runs.length===1)s3=ps.length>=3?narrCap(A(runs[0]))+N(runs[0])+" all day.":narrCap(A(runs[0]))+" through the "+L(runs[0])+N(runs[0])+".";
+  else if(runs.length===2){
+    var a=runs[0],b=runs[1],c=N(a)?",":"";
+    s3=head(a)+c+(b.cls.r<a.cls.r&&b.cls.r<7&&!/clear$/.test(A(b))?(b.cls.p?" easing to ":" clearing to ")+narrArticle(A(b))+" "+A(b)+" "+L(b):" turning "+A(b)+" in the "+L(b))+N(b)+".";
+  }else s3=head(runs[0])+", "+A(runs[1])+" by the "+L(runs[1])+N(runs[1])+", then "+A(runs[2])+(runs[2].cls.adj===runs[0].cls.adj?" again":"")+" for the "+L(runs[2])+N(runs[2])+".";
+  if(clauses.length){
+    var wj=clauses.join(" and ");
+    if(clauses.length>1&&clauses.some(function(x){return x.indexOf(" and ")>-1;}))wj=clauses.slice(0,-1).join(", ")+", and "+clauses[clauses.length-1];
     s3=s3.replace(/\.$/,"")+", with "+wj+".";
   }
+  // 4 — when it's wet
+  s3+=narrTiming(hrs);
   return{s1:s1,s2:s2,s3:s3,mean:mean,wordScore:Math.min(mean,NARR_WORDS[wi].min)};
 }
 function show7DaySlot(di){
@@ -1074,7 +1098,7 @@ function show7DaySlot(di){
     var windMax=dWindMax[dOff]!=null?Math.round(dWindMax[dOff]):null;
     var tMax=dTmax[dOff]!=null?toDisp(dTmax[dOff]).toFixed(1):null;
     var tMin=dTmin[dOff]!=null?toDisp(dTmin[dOff]).toFixed(1):null;
-        var narr=dayNarrative(slots,tz,hcodes,hourlyPrecip,di===0);
+        var narr=dayNarrative(slots,tz,fc,di===0);
     var condLine;
     if(narr){
       var nCol=SBANDS[bandForScore(narr.wordScore)].col.replace("0.92","1");
@@ -1087,8 +1111,10 @@ function show7DaySlot(di){
       condLine=cl0?"<div style='font-size:13px;color:var(--text)'>"+cl0+"</div>":"";
     }
     var rainLine;
-    if(snowSum!=null&&snowSum>=0.5&&(rainSum==null||snowSum*10>rainSum)){
-      rainLine="❄️ "+snowSum.toFixed(1)+"cm snow"+(rainSum!=null&&rainSum>0?" + "+rainSum.toFixed(1)+"mm rain":"")+" over "+rainHrs+"h";
+    var rs=fcRainSnow(rainSum,snowSum);
+    if(rs.snow){
+      var snTxt=rs.snow.toFixed(1)+"cm snow",rnTxt=rs.rain.toFixed(1)+"mm rain";
+      rainLine=(!rs.rain?"❄️ "+snTxt:rs.mostlySnow?"❄️ "+snTxt+" + "+rnTxt:"🌧️ "+rnTxt+" + "+snTxt)+(rainHrs?" over "+rainHrs+"h":"");
     }else if(rainSum!=null&&rainSum>0){
       rainLine="🌧️ "+rainSum.toFixed(1)+"mm over "+rainHrs+"h";
     }else{
@@ -1234,14 +1260,16 @@ function show7DaySlot(di){
         var scoreCol=SBANDS[bandForScore(r.score)].col.replace("0.92","1");
     var rowBg=SBANDS[bandForScore(r.score)].col.replace("0.92","0.10");
     var rain2h=(hourlyPrecip[sl.idx]||0)+(hourlyPrecip[sl.idx+1]||0);
-    var rainStr=rain2h>=0.05?rain2h.toFixed(1):"—";
+    var rs2=fcRainSnow(rain2h,fcSnowCm(fc.hourly,sl.idx)+(sl.idx+1<fc.hourly.time.length?fcSnowCm(fc.hourly,sl.idx+1):0));
+    var snStr=rs2.snow?"<span style='white-space:nowrap;font-size:10.5px;letter-spacing:-0.2px'>\u2744\uFE0F"+rs2.snow.toFixed(1)+"cm</span>":"",rnStr=rs2.rain>=0.05?rs2.rain.toFixed(1):"";
+    var rainStr=snStr&&rnStr?rnStr+"<br>"+snStr:snStr||rnStr||"—";
         tblRows+="<tr style='border-top:1px solid var(--divider);background:"+rowBg+";cursor:pointer' onclick='show7DayHourSlot("+sl.idx+","+di+",\""+timeStr+"\")'>"
             +"<td style='padding:5px 6px 5px 6px;font-weight:800;color:var(--text);white-space:nowrap;border-right:1px solid var(--divider);border-left:2px solid var(--divider)'>"+timeStr+(r.sleep?"<span style='font-size:10px;margin-left:2px'>\uD83C\uDF19</span>":"")+"</td>"
-      +"<td style='padding:5px 4px'>"+toDisp(sl.temp).toFixed(1)+"\u00B0</td>"
-      +"<td style='padding:5px 4px;color:var(--text-muted)'>"+toDisp(sl.dp).toFixed(1)+"\u00B0</td>"
-      +"<td style='padding:5px 4px;color:var(--text-muted)'>"+Math.round(sl.wind)+"</td>"
-      +"<td style='padding:5px 4px;color:var(--text-muted)'>"+rainStr+"</td>"
-                  +"<td style='padding:5px 6px 5px 6px;text-align:right;border-left:2px solid var(--divider);border-right:2px solid var(--divider)'>"
+      +"<td style='padding:5px 3px'>"+toDisp(sl.temp).toFixed(1)+"\u00B0</td>"
+      +"<td style='padding:5px 3px;color:var(--text-muted)'>"+toDisp(sl.dp).toFixed(1)+"\u00B0</td>"
+      +"<td style='padding:5px 2px;color:var(--text-muted)'>"+Math.round(sl.wind)+"</td>"
+      +"<td style='padding:5px 2px 5px 0;color:var(--text-muted)'>"+rainStr+"</td>"
+                  +"<td style='padding:5px 5px 5px 4px;text-align:right;border-left:2px solid var(--divider);border-right:2px solid var(--divider)'>"
       +"<span style='font-size:14px;font-weight:800;color:"+scoreCol+"'>"+r.score+"</span></td>"
       +"</tr>";
   }
@@ -1252,7 +1280,7 @@ function show7DaySlot(di){
     +"<th style='text-align:left;font-size:10px;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;padding-bottom:6px'>DP</th>"
     +"<th style='text-align:left;font-size:10px;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;padding-bottom:6px;padding-right:4px'>km/h</th>"
     +"<th style='text-align:left;font-size:10px;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;padding-bottom:6px'>mm</th>"
-        +"<th style='text-align:right;font-size:10px;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;padding-bottom:6px;padding-left:8px;padding-right:6px;border-left:2px solid var(--divider);border-right:2px solid var(--divider)'>Score</th>"
+        +"<th style='text-align:right;font-size:10px;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;padding-bottom:6px;padding-left:4px;padding-right:5px;border-left:2px solid var(--divider);border-right:2px solid var(--divider)'>Score</th>"
     +"</tr></thead>"
         +"<tbody>"+tblRows+"</tbody>"
     +"</table></div>";
