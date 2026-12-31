@@ -2,7 +2,8 @@
 // Loaded by index.html after sky.js and before init.js (classic script, deferred). All names are global.
 //
 // Only runs while Settings › Display is on Dynamic. Everything is drawn with CSS and small inline SVGs, and only position
-// and opacity ever move, so the phone's graphics chip does the work. The browser stops it when the app isn't showing, and
+// and opacity ever move, so the phone's graphics chip does the work. To save battery it comes to rest after half a minute
+// without a touch, and anything that can't be seen (stars by day, the sun at night) is switched off. The browser stops it when the app isn't showing, and
 // app.css holds it still for anyone who has asked for less motion.
 var _scene=null,_sceneKeys={};
 // Sky colours (top, middle, horizon) by the sun's height in degrees. Mornings are cooler, evenings warmer.
@@ -29,6 +30,7 @@ function scenePos(p,lat){
 }
 // What the sky is doing now, from the current conditions, with the forecast filling any gaps
 function sceneState(){
+  if(window._sceneFake)return window._sceneFake;
   var fc=window._FC,L=window._LW||{},ms=Date.now(),lat,lon;
   if(fc&&fc.latitude!=null){lat=fc.latitude;lon=fc.longitude;}
   else{
@@ -119,6 +121,34 @@ function sceneFlare(p){
   return o;
 }
 function sceneSet(id,key,make){if(_sceneKeys[id]===key)return;_sceneKeys[id]=key;document.getElementById(id).innerHTML=make();}
+// Fade something in or out, and take it off the page entirely once it's gone, so its animation stops too
+function sceneFade(el,o){
+  clearTimeout(el._off);
+  if(o>0.01){if(el.style.display==="none"){el.style.display="";void el.offsetWidth;}el.style.opacity=o;}
+  else{el.style.opacity=0;if(el.style.display!=="none")el._off=setTimeout(function(){el.style.display="none";},_sceneKeys.sky?2600:0);}
+}
+// ── Coming to rest ─────────────────────────────────────────────────────────
+var SCENE_REST_MS=30000,_sceneRest=false,_sceneIdle=null,_sceneRamp=null;
+function sceneAnims(){var e=document.getElementById("scene");return e&&e.getAnimations?e.getAnimations({subtree:true}).filter(function(a){return a.animationName;}):[];}
+function sceneSpeed(to,ms){                                      // ease every movement to this speed, 0 being a stop
+  clearInterval(_sceneRamp);
+  var from=to?0:1,k=0,n=Math.round(ms/100);
+  if(to)sceneAnims().forEach(function(a){a.playbackRate=0.02;a.play();});
+  _sceneRamp=setInterval(function(){
+    k++;var v=from+(to-from)*k/n,end=k>=n;
+    sceneAnims().forEach(function(a){if(end&&!to)a.pause();else if(a.playState!=="paused")a.playbackRate=Math.max(0.02,v);});
+    if(end){clearInterval(_sceneRamp);_sceneRamp=null;}
+  },100);
+}
+function sceneWake(){
+  clearTimeout(_sceneIdle);
+  if(!sceneOn())return;
+  if(_sceneRest){_sceneRest=false;sceneSpeed(1,600);}
+  _sceneIdle=setTimeout(function(){if(sceneOn()&&!_sceneRest){_sceneRest=true;sceneSpeed(0,2000);}},SCENE_REST_MS);
+}
+["pointerdown","scroll","keydown","wheel"].forEach(function(t){
+  var last=0;window.addEventListener(t,function(){var n=Date.now();if(n-last>1000||_sceneRest){last=n;sceneWake();}},{passive:true,capture:true});
+});
 function sceneDraw(S){
   var e=sceneBuild(),R=document.documentElement,alt=S.sun.alt,dark=alt<-2.5||S.storm,day=Math.max(0,Math.min(1,(alt+4)/9));
   // Cloud drains the colour out of the sky; smoke and dust turn it tan
@@ -140,14 +170,14 @@ function sceneDraw(S){
   set("--sc1",sceneCss(c1));set("--sc2","rgba("+c2.map(Math.round).join(",")+",.72)");
   // Sun, glare, moon and stars
   var shine=(alt>-3?1:0)*(S.rate?0.08:S.fog?0.15:S.cloud<0.3?1:S.cloud<0.6?0.8:S.cloud<0.85?0.4:0.12)*(1-S.haze*0.4),sp=scenePos(S.sun,S.lat),sn=document.getElementById("sc-sun");
-  sn.style.left=sp.x+"%";sn.style.top=sp.y+"%";sn.style.opacity=shine;
+  sn.style.left=sp.x+"%";sn.style.top=sp.y+"%";sceneFade(sn,shine);
   sn.style.setProperty("--sun",S.haze>0.3?"255,170,90":alt<6?"255,214,140":"255,244,200");
-  var fl=document.getElementById("sc-flare");fl.style.opacity=alt>1&&shine>0.35?shine:0;
+  var fl=document.getElementById("sc-flare");sceneFade(fl,alt>1&&shine>0.35?shine:0);
   sceneSet("sc-flare",Math.round(sp.x/2)+"|"+Math.round(sp.y/2),function(){return sceneFlare(sp);});
   var clear=S.rate||S.fog?0:Math.max(0,1-S.cloud*1.15)*(1-S.haze*0.8),mn=document.getElementById("sc-moon"),mp=scenePos(S.moon,S.lat);
-  mn.style.left=mp.x+"%";mn.style.top=mp.y+"%";mn.style.opacity=S.moon.alt>-1&&S.lit>0.02?(alt<-6?0.25+0.75*clear:alt<0?0.8*clear:0.35*clear):0;
+  mn.style.left=mp.x+"%";mn.style.top=mp.y+"%";sceneFade(mn,S.moon.alt>-1&&S.lit>0.02?(alt<-6?0.25+0.75*clear:alt<0?0.8*clear:0.35*clear):0);
   sceneSet("sc-moon",S.lit.toFixed(2)+S.wax,function(){return sceneMoon(S);});
-  document.getElementById("sc-stars").style.opacity=clear*Math.max(0,Math.min(1,(-alt-5)/8));
+  sceneFade(document.getElementById("sc-stars"),clear*Math.max(0,Math.min(1,(-alt-5)/8)));
   sceneSet("sc-clouds",[S.cloud<0.1?0:S.cloud<0.3?1:S.cloud<0.6?2:S.cloud<0.85?3:4,Math.round(S.wind/12)].join(),function(){return sceneClouds(S);});
   sceneSet("sc-fall",[S.snow,S.rate?S.rate<1?1:S.rate<4?2:3:0,Math.round(S.wind/12)].join(),function(){return sceneFall(S);});
   document.getElementById("sc-bolt").className=S.storm?"on":"";
@@ -159,22 +189,24 @@ function sceneDraw(S){
     if(flip&&window._LW)reRenderAll();                        // colours chosen in code, such as forecast tiles, follow
   }
   sceneEdge();
+  if(_sceneRest&&!_sceneRamp)sceneAnims().forEach(function(a){a.pause();});   // new clouds or rain while resting stay still too
+  if(!_sceneIdle)sceneWake();
 }
 // The phone's status bar, and what shows if the page is pulled past its end
 function sceneEdge(){
-  var on=THEME==="dynamic"&&_sceneKeys.edge,ms=document.querySelectorAll("meta[name=theme-color]");
+  var on=sceneOn()&&_sceneKeys.edge,ms=document.querySelectorAll("meta[name=theme-color]");
   for(var i=0;i<ms.length;i++){if(ms[i].dataset.c==null)ms[i].dataset.c=ms[i].content;ms[i].content=on?_sceneKeys.edge[0]:ms[i].dataset.c;}
   document.documentElement.style.backgroundColor=on?_sceneKeys.edge[1]:"";
 }
 function sceneUpdate(){
-  if(THEME!=="dynamic"){var e=document.getElementById("scene");if(e){e.remove();_sceneKeys={};}sceneEdge();return;}
+  if(!sceneOn()){var e=document.getElementById("scene");if(e){e.remove();_sceneKeys={};}clearTimeout(_sceneIdle);_sceneIdle=null;_sceneRest=false;sceneEdge();return;}
   if(document.hidden)return;
   try{sceneDraw(sceneState());}catch(x){if(window.console)console.warn("scene",x);}
 }
 (function(){
   var rs=renderScore,due=null;
-  renderScore=function(a){var r=rs.apply(this,arguments);if(a==="live-score-area"&&THEME==="dynamic"){clearTimeout(due);due=setTimeout(sceneUpdate,30);}return r;};
-  setInterval(function(){if(THEME==="dynamic")sceneUpdate();},60000);
-  document.addEventListener("visibilitychange",function(){if(!document.hidden&&THEME==="dynamic")sceneUpdate();});
+  renderScore=function(a){var r=rs.apply(this,arguments);if(a==="live-score-area"&&sceneOn()){clearTimeout(due);due=setTimeout(sceneUpdate,30);}return r;};
+  setInterval(function(){if(sceneOn())sceneUpdate();},60000);
+  document.addEventListener("visibilitychange",function(){if(!document.hidden&&sceneOn()){sceneWake();sceneUpdate();}});
 })();
 sceneUpdate();

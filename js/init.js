@@ -14,14 +14,11 @@ buildSettings();
 climReady();
 syncSlidersFromAdv();
 initUnit();
-initOnboard();
-initLivFeature();
 initLivPrefs();
 applySliderLock();
 initTempPrefs();
 initSleepPrefs();
 viewFromAddress();
-initSetHint();
 (function(){
   var p=new URLSearchParams(window.location.search);
   var lat=parseFloat(p.get('lat')),lon=parseFloat(p.get('lon')),label=p.get('label')||'';
@@ -35,6 +32,7 @@ initSetHint();
       return;
     }catch(e){}
   }
-  detectLocation();
+  if(welcomeDue()!=="tour")detectLocation();                   // the tour ends by asking for a place
 })();
+if(welcomeDue())welcomeOpen(welcomeDue());
 syncStartup();

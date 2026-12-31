@@ -1,4 +1,4 @@
-// Comfort Score · core.js — constants, weather-code pills, Beaufort, onboarding, units, time, settings, comfort calc, rain, display
+// Comfort Score · core.js — constants, weather-code pills, Beaufort, units, time, settings, comfort calc, rain, display
 // Loaded by index.html (classic script, deferred, in a fixed order). All names are global.
 // ── Constants ──────────────────────────────────────────────────────────────
 var SBANDS=[{max:35,col:"rgba(190,50,50,0.92)"},{max:55,col:"rgba(210,120,20,0.92)"},{max:75,col:"rgba(190,185,20,0.92)"},{max:90,col:"rgba(100,180,50,0.92)"},{max:100,col:"rgba(25,140,65,0.92)"}];
@@ -297,13 +297,6 @@ function gustPill(g){
   return"<span class='ann ann-wind'>gusts to "+Math.round(g)+" km/h \uD83D\uDCA8</span>";
 }
 
-// ── Onboarding ─────────────────────────────────────────────────────────────
-function initOnboard(){if(!localStorage.getItem("comfort_onboarded"))document.getElementById("onboard-card").style.display="block";}
-function dismissOnboard(){document.getElementById("onboard-card").style.display="none";localStorage.setItem("comfort_onboarded","1");}
-function replayOnboard(){closeSettings();setView("forecast");document.getElementById("onboard-card").style.display="block";pageScrollTo(0,true);}
-function initLivFeature(){if(!localStorage.getItem("comfort_liv_feature_v1"))document.getElementById("liv-feature-card").style.display="block";}
-function dismissLivFeature(){document.getElementById("liv-feature-card").style.display="none";localStorage.setItem("comfort_liv_feature_v1","1");}
-
 // ── Unit system ────────────────────────────────────────────────────────────
 var useFahrenheit=false;
 function toDisp(c){return useFahrenheit?Math.round((c*9/5+32)*10)/10:Math.round(c*10)/10;}
@@ -342,7 +335,9 @@ function initUnit(){
 // @media(prefers-color-scheme:dark) blocks, so rather than repeat them, a chosen theme switches
 // those blocks on ("all") or off ("not all"). Auto puts each block's own condition back.
 var THEME="auto",_themeRules=null,SCENE_DARK=(function(h){return h<6||h>=20;})(new Date().getHours());   // a guess until scene.js knows where the sun is
-function themeNow(){return THEME==="dynamic"?(SCENE_DARK?"dark":"light"):THEME;}
+// The sky is showing: the Dynamic theme, or the welcome tour (which brings its own sky, _sceneFake)
+function sceneOn(){return THEME==="dynamic"||!!window._sceneFake;}
+function themeNow(){return sceneOn()?(SCENE_DARK?"dark":"light"):THEME;}
 function isDarkTheme(){
   if(themeNow()==="dark")return true;
   if(themeNow()==="light")return false;
@@ -366,7 +361,7 @@ function themeRules(){
 function applyTheme(){
   var th=themeNow(),R=document.documentElement;
   R.classList.remove("sp");R.setAttribute("data-theme",isDarkTheme()?"dark":"light");   // the plain colour behind the loading screen has done its job
-  if(THEME==="dynamic")R.setAttribute("data-scene",th);else R.removeAttribute("data-scene");
+  if(sceneOn())R.setAttribute("data-scene",th);else R.removeAttribute("data-scene");
   themeRules().forEach(function(x){
     x.r.media.mediaText=th==="auto"?x.orig:((th==="dark")===x.dark?"all":"not all");
   });

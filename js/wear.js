@@ -167,7 +167,10 @@ function wearPlan(hs,b,ahead,how){
   else if(hyp)danger="<b>Cold, wet and windy"+(hyp===x?"":" from about "+at(hyp))+".</b> Staying dry matters more than anything else here, and cotton is the wrong choice once it’s wet. "+link(hypoPill(hyp.t,hyp.w,hyp.c,hyp.all,bk),"What to do");
   else if(x.t>=40)danger="<b>Dangerous heat.</b> Go out early or late if you can, carry water, and find shade or air conditioning for breaks.";
 
-  var sunny=uv.uv>=3,cover=sunny&&(uv.uv>=(p.burn?3:8)),wetNow=x.wet||x.snow;
+  // The last of the afternoon sun shouldn't dress you for a whole night out: mention it, don't pack for it
+  var uvN=0,uvEnd=null;hs.forEach(function(y,i){if(y.uv>=3){uvN++;uvEnd=hs[i+1]||null;}});
+  var lastSun=how==="out"&&uv.uv>=3&&uv.uv<6&&uvN<=2&&hs.length>=4&&hs[0].h>=12&&!p.burn;
+  var sunny=uv.uv>=3&&!lastSun,cover=sunny&&(uv.uv>=(p.burn?3:8)),wetNow=x.wet||x.snow;
   // Warm rain on a muggy day: a raincoat only makes you wet from the inside
   var soak=x.wet&&x.t>=26&&x.dp>=22&&!storm&&x.w<40&&!danger;
   var dress=soak?Object.assign({},x,{wet:false}):x;
@@ -237,6 +240,7 @@ function wearPlan(hs,b,ahead,how){
     var act="showUVPop(\""+uv.iso.slice(0,10)+"\","+(how==="hour"?uv.uv+",\"h\"":"null")+")";
     notes.push("<button type='button' class='wear-n' onclick='"+act+"'><i>☀️</i><span><b>UV "+Math.round(uv.uv)+(uv===x||how==="hour"?"":" around "+at(uv))+".</b> "+(uv.uv>=11?"Skin burns within minutes. Cover up and stay in the shade.":uv.uv>=8?"Cover your arms and shoulders, and reapply sunscreen every two hours.":p.burn?"You burn easily, so sleeves beat sunscreen alone. Reapply every two hours.":uv.uv>=6?"Hat, SPF 50 and shade when you can.":x.t<18?"It can burn even though it isn’t hot.":"Enough to burn, so sunscreen and a hat.")+" ›</span></button>");
   }
+  if(lastSun)notes.push("<button type='button' class='wear-n' onclick='showUVPop(\""+uv.iso.slice(0,10)+"\",null)'><i>☀️</i><span><b>UV "+Math.round(uv.uv)+" for now.</b> Sunscreen if you’re heading out straight away"+(uvEnd?". It’s low enough to ignore by "+at(uvEnd):"")+". ›</span></button>");
   var plain=function(e,h){notes.push("<div class='wear-n'><i>"+e+"</i><span>"+h+"</span></div>");};
   if(storm)plain("⛈️","<b>Storms possible"+(storm===x?"":" from about "+at(storm))+".</b> No clothing helps with lightning, so be ready to go inside.");
   if(aq.aq>100){if(aq.aq>150)ex.push("P2 mask");plain("😷","<b>"+(aq.aq>150?"The air is unhealthy":"Air quality is poor")+(aq===x?"":" around "+at(aq))+".</b> "+(aq.aq>150?"Wear a well-fitted P2 mask outside. Cloth and surgical masks don’t stop smoke.":"If you have asthma or a heart or lung condition, wear a P2 mask or stay in."));}

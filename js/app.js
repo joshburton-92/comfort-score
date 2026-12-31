@@ -61,7 +61,6 @@ function calcManual(){
 // Esc, the ✕ or a tap outside closes it, and focus goes back to the cog.
 var _setFrom=null;
 function openSettings(sec){
-  dismissSetHint();
   _setFrom=document.activeElement;
   document.getElementById("set-ov").classList.add("open");
   if(typeof syncCardRender==="function")syncCardRender();
@@ -84,26 +83,6 @@ document.addEventListener("keydown",function(e){
   if(document.getElementById("pop-ov").classList.contains("open"))closePop();   // an info popup over Settings closes first
   else closeSettings();
 });
-// One-off bubble pointing at the cog. Got it, a tap anywhere else, or opening Settings dismisses it for good.
-function initSetHint(){
-  try{if(localStorage.getItem("comfort_set_hint"))return;}catch(e){return;}
-  var h=document.getElementById("set-hint");if(!h)return;
-  h.style.display="block";
-  document.getElementById("set-btn").classList.add("hinted");
-  setTimeout(function(){document.addEventListener("pointerdown",setHintAway,true);},0);
-}
-function setHintAway(e){
-  var h=document.getElementById("set-hint");
-  if(h&&h.contains(e.target))return;   // its own Got it button handles itself
-  dismissSetHint();
-}
-function dismissSetHint(){
-  var h=document.getElementById("set-hint");
-  if(h)h.style.display="none";
-  var b=document.getElementById("set-btn");if(b)b.classList.remove("hinted");
-  document.removeEventListener("pointerdown",setHintAway,true);
-  try{localStorage.setItem("comfort_set_hint","1");}catch(e){}
-}
 // ── Back up and restore ────────────────────────────────────────────────────
 // Everything is kept on this device only, and a phone can clear a site's storage. A backup
 // code holds every setting (not saved forecasts or other caches) as one line of text, to keep

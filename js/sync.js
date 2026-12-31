@@ -132,6 +132,7 @@ function syncNow(all){
 // Not more than once every 30 seconds, so a problem can never loop.
 function syncReloadIfChanged(changed){
   if(!changed)return;
+  if(document.documentElement.classList.contains("welcoming")){window._welReload=true;return;}   // not in the middle of the welcome tour
   // Don't reload while something is open; Indoors redraws itself from the new readings
   var pop=document.getElementById("pop-ov"),set=document.getElementById("set-ov");
   if((pop&&pop.classList.contains("open"))||(set&&set.classList.contains("open"))){
