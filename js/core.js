@@ -338,13 +338,14 @@ function initUnit(){
   document.getElementById("unit-dp").textContent=unitSym();
 }
 // ── Theme ──────────────────────────────────────────────────────────────────
-// Auto follows the device; Light or Dark override it. app.css keeps its dark colours in
+// Auto follows the device; Light or Dark override it. Dynamic takes its light or dark side from the sky (scene.js). app.css keeps its dark colours in
 // @media(prefers-color-scheme:dark) blocks, so rather than repeat them, a chosen theme switches
 // those blocks on ("all") or off ("not all"). Auto puts each block's own condition back.
-var THEME="auto",_themeRules=null;
+var THEME="auto",_themeRules=null,SCENE_DARK=(function(h){return h<6||h>=20;})(new Date().getHours());   // a guess until scene.js knows where the sun is
+function themeNow(){return THEME==="dynamic"?(SCENE_DARK?"dark":"light"):THEME;}
 function isDarkTheme(){
-  if(THEME==="dark")return true;
-  if(THEME==="light")return false;
+  if(themeNow()==="dark")return true;
+  if(themeNow()==="light")return false;
   return !!(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);
 }
 function themeRules(){
@@ -363,32 +364,35 @@ function themeRules(){
   return _themeRules;
 }
 function applyTheme(){
+  var th=themeNow(),R=document.documentElement;
+  R.classList.remove("sp");R.setAttribute("data-theme",isDarkTheme()?"dark":"light");   // the plain colour behind the loading screen has done its job
+  if(THEME==="dynamic")R.setAttribute("data-scene",th);else R.removeAttribute("data-scene");
   themeRules().forEach(function(x){
-    x.r.media.mediaText=THEME==="auto"?x.orig:((THEME==="dark")===x.dark?"all":"not all");
+    x.r.media.mediaText=th==="auto"?x.orig:((th==="dark")===x.dark?"all":"not all");
   });
-  document.documentElement.style.colorScheme=THEME==="auto"?"":THEME;
+  document.documentElement.style.colorScheme=th==="auto"?"":th;
   // Phone status bar colour
   var metas=document.querySelectorAll("meta[name=theme-color]");
   for(var i=0;i<metas.length;i++){
     var m=metas[i];
     if(m.dataset.media==null)m.dataset.media=m.getAttribute("media")||"";
-    if(THEME==="auto")m.setAttribute("media",m.dataset.media);
-    else m.setAttribute("media",/dark/.test(m.dataset.media)===(THEME==="dark")?"all":"not all");
+    if(th==="auto")m.setAttribute("media",m.dataset.media);
+    else m.setAttribute("media",/dark/.test(m.dataset.media)===(th==="dark")?"all":"not all");
   }
-  ["auto","light","dark"].forEach(function(t){
+  ["auto","light","dark","dynamic"].forEach(function(t){
     var b=document.getElementById("th-"+t);
     if(b){b.classList.toggle("active",t===THEME);b.setAttribute("aria-pressed",t===THEME?"true":"false");}
   });
 }
 function setTheme(t){
-  THEME=t==="light"||t==="dark"?t:"auto";
+  THEME=t==="light"||t==="dark"||t==="dynamic"?t:"auto";
   try{localStorage.setItem("comfort_theme",THEME);}catch(e){}
-  applyTheme();setSums();
+  applyTheme();setSums();sceneUpdate();
   reRenderAll();   // forecast tiles pick their tint colours in code
 }
 function initTheme(){
   try{THEME=localStorage.getItem("comfort_theme")||"auto";}catch(e){}
-  if(THEME!=="light"&&THEME!=="dark")THEME="auto";
+  if(THEME!=="light"&&THEME!=="dark"&&THEME!=="dynamic")THEME="auto";
   applyTheme();
 }
 initTheme();   // as early as possible, so a chosen theme doesn't flash the other one first

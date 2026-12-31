@@ -1223,8 +1223,8 @@ function renderScore(areaId,gaugeId,r,temp,effDP,wind,wxCode,rain){
     +"<div class='score-hero'>"
     +"<div class='ring-wrap' onclick='showBreakdown("+r.tP+","+r.hP+","+r.iP+","+r.wP+","+score+","+temp+","+effDP+","+wind+","+(r.rP||0)+","+(rain==null?"null":rain)+","+(r.sleep?1:0)+")' title='Score breakdown'>"+scoreRing(score)
     +"<div class='ring-centre'>"
-    +"<span class='ring-num' style='color:"+si.col+"'>"+score+"</span>"
-    +"<span class='ring-lbl' style='color:"+si.col+"'>"+si.label+" "+si.emoji+"</span>"
+    +"<span class='ring-num' style='--rc:"+si.col+"'>"+score+"</span>"
+    +"<span class='ring-lbl' style='--rc:"+si.col+"'>"+si.label+" "+si.emoji+"</span>"
     +"<span class='ring-info'>"+(r.sleep?"\uD83C\uDF19 sleep comfort &#9432;":"breakdown &#9432;")+"</span>"
     +"</div></div>"
     +"<div class='annotations'>"+annHtml+"</div>"

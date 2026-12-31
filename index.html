@@ -13,18 +13,15 @@
 <link rel="manifest" href="manifest.json"/>
 <link rel="apple-touch-icon" href="icons/icon-192.png"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
-<link rel="preconnect" href="https://fonts.googleapis.com"/>
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
-<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'"/>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" media="print" onload="this.media='all'"/>
-<noscript><link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet"/></noscript>
 <!-- Loading screen: drawn from this page alone, before anything else arrives -->
-<script>try{var _th=localStorage.getItem("comfort_theme")||"auto";document.documentElement.setAttribute("data-theme",_th==="dark"||(_th==="auto"&&matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light");}catch(e){}</script>
+<script>document.documentElement.className="sp";try{var _th=localStorage.getItem("comfort_theme")||"auto";document.documentElement.setAttribute("data-theme",_th==="dark"||(_th==="dynamic"&&(new Date().getHours()<6||new Date().getHours()>19))||(_th==="auto"&&matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light");}catch(e){}</script>
 <style>
-html[data-theme=light],html[data-theme=light] body{background:#a8d8ea}
-html[data-theme=dark],html[data-theme=dark] body{background:#0d1e2e}
+html.sp[data-theme=light]{background:#a8d8ea}
+html.sp[data-theme=dark]{background:#0d1e2e}
 #splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;overflow:hidden;
-  font-family:Nunito,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;transition:opacity .4s ease;color:#16506e;
+  font-family:Nunito,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-style:italic;transition:opacity .4s ease;color:#16506e;
   background:radial-gradient(ellipse 70% 45% at 20% 12%,rgba(255,255,255,.75),rgba(255,255,255,0) 70%),
     radial-gradient(ellipse 60% 40% at 85% 90%,rgba(190,245,215,.8),rgba(190,245,215,0) 70%),
     linear-gradient(160deg,#cce8f7 0%,#a8d8ea 35%,#b8e8c8 70%,#d4f0e0 100%)}
@@ -63,7 +60,7 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
 @keyframes spbub{0%{transform:translate(0,0)}50%{transform:translate(14px,-55vh)}100%{transform:translate(-6px,-115vh)}}
 @media (prefers-reduced-motion:reduce){#splash .sp-ring,#splash .sp-bub{animation:none}#splash .sp-bub{display:none}#splash .sp-msg b i{animation:none;opacity:1}}
 </style>
-<link rel="stylesheet" href="app.css?v=19"/>
+<link rel="stylesheet" href="app.css?v=20"/>
 </head>
 <body class="view-forecast">
 <div id="splash" role="status" aria-live="polite" aria-label="Getting comfy">
@@ -358,12 +355,13 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
             <button class="unit-btn" id="btn-f" onclick="setUnit('F')">&#176;F</button>
           </div>
         </div>
-        <div class="set-row">
-          <div class="set-row-l">Theme<small>Auto follows your device</small></div>
+        <div class="set-row set-row-w">
+          <div class="set-row-l">Theme<small>Auto follows your device. Dynamic follows the sun and weather where you&rsquo;re looking.</small></div>
           <div class="set-seg" role="group" aria-label="Theme">
             <button class="unit-btn active" id="th-auto" onclick="setTheme('auto')">Auto</button>
             <button class="unit-btn" id="th-light" onclick="setTheme('light')">&#9728;&#65039; Light</button>
             <button class="unit-btn" id="th-dark" onclick="setTheme('dark')">&#127769; Dark</button>
+            <button class="unit-btn" id="th-dynamic" onclick="setTheme('dynamic')">&#127748; Dynamic</button>
           </div>
         </div>
         </div>
@@ -637,9 +635,9 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
   </div>
 </div>
 
-<script src="js/core.js?v=16" defer></script>
-<script src="js/sync.js?v=7" defer></script>
-<script src="js/hazards.js?v=12" defer></script>
+<script src="js/core.js?v=17" defer></script>
+<script src="js/sync.js?v=8" defer></script>
+<script src="js/hazards.js?v=13" defer></script>
 <script src="js/fire.js?v=6" defer></script>
 <script src="js/air.js?v=1" defer></script>
 <script src="js/wear.js?v=1" defer></script>
@@ -651,6 +649,7 @@ html[data-theme=dark] #splash .sp-bub{opacity:.35}
 <script src="js/climate.js?v=9" defer></script>
 <script src="js/indoors.js?v=18" defer></script>
 <script src="js/sky.js?v=4" defer></script>
+<script src="js/scene.js?v=1" defer></script>
 <script src="js/fcmap.js?v=2" defer></script>
 <script src="js/init.js?v=7" defer></script>
 </body>

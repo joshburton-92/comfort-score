@@ -1,3 +1,30 @@
+/* Lettering: Nunito italic, one step lighter than the weights the rest of the code asks for. Each weight here points at a
+   lighter cut, so nothing else has to change: 800 draws semibold, 600 and 700 draw medium. 900 is the true extra bold,
+   kept for red warnings. Use "upright" (font-style:normal) for tables, tiny labels, chart text and typing fields. */
+@font-face{font-family:Nunito;font-style:italic;font-weight:400;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-400-italic.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0300-0304,U+0308-030A,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212,U+2215}
+@font-face{font-family:Nunito;font-style:italic;font-weight:600;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-500-italic.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0300-0304,U+0308-030A,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212,U+2215}
+@font-face{font-family:Nunito;font-style:italic;font-weight:700;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-500-italic.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0300-0304,U+0308-030A,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212,U+2215}
+@font-face{font-family:Nunito;font-style:italic;font-weight:800;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-600-italic.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0300-0304,U+0308-030A,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212,U+2215}
+@font-face{font-family:Nunito;font-style:italic;font-weight:900;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-800-italic.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0300-0304,U+0308-030A,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212,U+2215}
+@font-face{font-family:Nunito;font-style:normal;font-weight:400;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0300-0304,U+0308-030A,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212,U+2215}
+@font-face{font-family:Nunito;font-style:normal;font-weight:600;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-500-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0300-0304,U+0308-030A,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212,U+2215}
+@font-face{font-family:Nunito;font-style:normal;font-weight:700;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-500-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0300-0304,U+0308-030A,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212,U+2215}
+@font-face{font-family:Nunito;font-style:normal;font-weight:800;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-600-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0300-0304,U+0308-030A,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212,U+2215}
+@font-face{font-family:Nunito;font-style:italic;font-weight:400;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-ext-400-italic.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-024F,U+0259,U+1E00-1EFF,U+20A0-20AB,U+20AD-20C0,U+2113}
+@font-face{font-family:Nunito;font-style:italic;font-weight:600;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-ext-500-italic.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-024F,U+0259,U+1E00-1EFF,U+20A0-20AB,U+20AD-20C0,U+2113}
+@font-face{font-family:Nunito;font-style:italic;font-weight:700;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-ext-500-italic.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-024F,U+0259,U+1E00-1EFF,U+20A0-20AB,U+20AD-20C0,U+2113}
+@font-face{font-family:Nunito;font-style:italic;font-weight:800;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-ext-600-italic.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-024F,U+0259,U+1E00-1EFF,U+20A0-20AB,U+20AD-20C0,U+2113}
+@font-face{font-family:Nunito;font-style:italic;font-weight:900;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-ext-800-italic.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-024F,U+0259,U+1E00-1EFF,U+20A0-20AB,U+20AD-20C0,U+2113}
+@font-face{font-family:Nunito;font-style:normal;font-weight:400;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-ext-400-normal.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-024F,U+0259,U+1E00-1EFF,U+20A0-20AB,U+20AD-20C0,U+2113}
+@font-face{font-family:Nunito;font-style:normal;font-weight:600;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-ext-500-normal.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-024F,U+0259,U+1E00-1EFF,U+20A0-20AB,U+20AD-20C0,U+2113}
+@font-face{font-family:Nunito;font-style:normal;font-weight:700;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-ext-500-normal.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-024F,U+0259,U+1E00-1EFF,U+20A0-20AB,U+20AD-20C0,U+2113}
+@font-face{font-family:Nunito;font-style:normal;font-weight:800;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.2.7/files/nunito-latin-ext-600-normal.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-024F,U+0259,U+1E00-1EFF,U+20A0-20AB,U+20AD-20C0,U+2113}
+html{font-synthesis:none}
+body{font-style:italic}
+button,input,select,textarea,optgroup{font-style:inherit}
+b,strong{font-weight:800}
+table,svg text,input,select,textarea,.cond-lbl,.sec-lbl,.sgrp-title,.world-section,.ind-sec,.cmp-ct,.learn-kicker,.learn-now-h,.learn-src-h,.learn-nav-h,.sky-lbl,.sky-bar,.wear-lbl,.fc-meta,.fc-hitime,.fc-day,.clim-bar-num,.clim-month-lbl,.liv-rank,.slider-end,.sync-code,.leaflet-container,.fc-slot-7 [class^=fc-]{font-style:normal}
+.wn.red,.wn-i:not(.calm):not(.away),.wn-top:not(.calm),.wn.red *,.wn-i:not(.calm):not(.away) b,.wn-top:not(.calm) b,.wear-d b,.ann-wbx,.ann-wcx,.ann-stormx,.ann-wdes,.ann-tc,.ann-heat,.ann-wb,.ann-wc{font-weight:900}
 #liv-map{height:260px;border-radius:12px;border:1px solid var(--card-border);margin-top:10px;z-index:1}
 .liv-map-expand{margin-left:auto}
 #liv-map-wrap.expanded{position:fixed;inset:0;z-index:190;background:var(--pop-bg);display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top,0px) + 12px) 12px max(env(safe-area-inset-bottom,12px),12px)}
@@ -212,7 +239,7 @@ body.view-learn .footer-row{margin-top:14px}
 .cmp-tbl tr:last-child td{border-bottom:none}
 .cmp-hint{font-size:12px;font-weight:600;color:var(--text-muted);line-height:1.5}
 :root{
-  --font:'Nunito',Arial,sans-serif;
+  --font:Nunito,'Segoe UI',-apple-system,Arial,sans-serif;
   --bg:linear-gradient(160deg,#cce8f7 0%,#a8d8ea 35%,#b8e8c8 70%,#d4f0e0 100%);
   --card:rgba(255,255,255,0.72);--card-border:rgba(255,255,255,0.9);
   --card-inner:rgba(255,255,255,0.55);--card-inner-border:rgba(255,255,255,0.85);
@@ -867,3 +894,44 @@ button.wear-n,.wear-hb{cursor:pointer}
 .wear-num{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--text)}
 .wear-num input{width:70px;padding:6px 8px;font-size:15px;font-weight:700;border:1px solid var(--card-border);border-radius:10px;background:var(--input-bg);color:var(--text);text-align:center}
 .wear-ck{width:22px;height:22px;flex-shrink:0;accent-color:var(--range-fill)}
+/* Theme choice sits under its label: four buttons don't fit beside it on a phone */
+.set-row-w{display:block}.set-row-w .set-seg{margin-top:8px}.set-row-w .unit-btn{flex:1;padding:8px 6px}
+/* ── Dynamic theme (js/scene.js) ─────────────────────────────────────────── */
+#scene{display:none}
+html[data-scene] #scene{display:block;position:fixed;top:0;left:0;right:0;height:100vh;height:100lvh;z-index:-1;overflow:hidden;pointer-events:none;contain:strict}
+html[data-scene] body{background:none}
+#scene>*{position:absolute}
+.sc-sky,#sc-stars,#sc-clouds,#sc-flare,#sc-fall,#sc-veil,#sc-bolt{inset:0}
+#sc-b{opacity:0}.sc-sky,#sc-stars,#sc-sun,#sc-moon,#sc-flare{transition:opacity 2.5s}
+#sc-stars{opacity:0}#sc-stars svg{position:absolute;inset:0;width:100%;height:75%;animation:scTw 5s ease-in-out infinite alternate}#sc-stars svg.b{animation-delay:-2.6s;animation-duration:7s}
+#sc-moon{width:190px;height:190px;margin:-95px;padding:64px;background:radial-gradient(closest-side,rgba(205,226,255,.42),rgba(205,226,255,.12) 50%,rgba(205,226,255,0))}#sc-moon svg{width:100%;height:100%;display:block}
+#sc-sun{width:0;height:0}#sc-sun i{position:absolute;border-radius:50%}
+#sc-sun .bloom{inset:-290px;background:radial-gradient(circle,rgba(255,255,255,.75) 0,rgba(var(--sun),.5) 14%,rgba(var(--sun),.2) 34%,rgba(var(--sun),0) 70%)}
+#sc-sun .core{inset:-34px;background:radial-gradient(circle,#fff 0 52%,rgba(255,255,255,.55) 68%,rgba(255,255,255,0) 100%)}
+#sc-sun .rays{inset:-240px;opacity:.5;background:repeating-conic-gradient(rgba(255,255,255,0) 0deg,rgba(255,255,255,.55) 2.5deg,rgba(255,255,255,0) 6deg 17deg,rgba(255,255,255,.3) 20deg,rgba(255,255,255,0) 25deg 45deg);-webkit-mask:radial-gradient(circle,#000 8%,transparent 66%);mask:radial-gradient(circle,#000 8%,transparent 66%);animation:scSpin 260s linear infinite}
+#sc-sun .streak{left:-340px;right:-340px;top:-5px;height:10px;background:radial-gradient(closest-side,rgba(255,255,255,.75),rgba(var(--sun),.22) 45%,rgba(var(--sun),0))}
+#sc-flare i{position:absolute;border-radius:50%;animation:scFloat 20s ease-in-out infinite alternate}
+.sc-cl{position:absolute;overflow:visible;animation:scDrift linear infinite}
+#sc-hills{left:0;right:0;bottom:0;width:100%;height:46%}
+#sc-fall .tilt{position:absolute;inset:-25%}#sc-fall .rn,#sc-fall .sn{position:absolute;left:0;right:0;bottom:0;top:-360px;animation:scRain linear infinite}#sc-fall .sn{animation-name:scSnow}
+#sc-bolt{opacity:0;background:radial-gradient(ellipse 90% 60% at 65% 12%,rgba(214,226,255,.95),rgba(170,190,240,.25) 60%,transparent)}#sc-bolt.on{animation:scBolt 13s ease-in-out infinite}
+@keyframes scTw{from{opacity:.65}to{opacity:1}}
+@keyframes scSpin{to{transform:rotate(360deg)}}
+@keyframes scFloat{0%{transform:translate(-9px,6px);opacity:.65}50%{opacity:1}100%{transform:translate(11px,-9px);opacity:.75}}
+@keyframes scDrift{from{transform:translateX(-115vw)}to{transform:translateX(115vw)}}
+@keyframes scRain{to{transform:translateY(var(--t))}}
+@keyframes scSnow{0%{transform:translate(0,0)}25%{transform:translate(9px,calc(var(--t)*.25))}75%{transform:translate(-9px,calc(var(--t)*.75))}100%{transform:translate(0,var(--t))}}
+@keyframes scBolt{0%,70%{opacity:0}75%{opacity:.34}80%{opacity:.12}84%{opacity:.26}94%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){#scene *{animation:none!important;transition:none!important}}
+/* Glass over the sky: a gloss line across the top, and solid enough to read over any scene */
+html[data-scene=light]{--card:linear-gradient(180deg,rgba(255,255,255,.86) 0,rgba(247,252,255,.78) 64px,rgba(238,248,254,.73) 65px,rgba(242,250,255,.76) 100%);--card-border:rgba(255,255,255,.92);--card-inner:rgba(255,255,255,.5);--card-inner-border:rgba(255,255,255,.8);--fc-bg:rgba(255,255,255,.5);--text:#12354a;--text-head:#0f4f6c;--text-sec:#15597a;--text-muted:#2c5a70;--divider:rgba(30,90,120,.16);--range-fill:#1f86b8}
+html[data-scene=dark]{--card:linear-gradient(180deg,rgba(66,96,136,.72) 0,rgba(30,52,86,.72) 64px,rgba(18,36,64,.74) 65px,rgba(20,40,68,.74) 100%);--card-border:rgba(170,212,250,.3);--card-inner:rgba(150,200,245,.1);--card-inner-border:rgba(170,212,250,.2);--fc-bg:rgba(150,200,245,.1);--text:#e2f1fa;--text-head:#a9e0f6;--text-sec:#8fd0ea;--text-muted:#a3c4d6;--divider:rgba(170,212,250,.2);--range-fill:#2a8fc4}
+html[data-scene] .app .card{box-shadow:0 8px 26px rgba(8,44,72,.2),inset 0 1px 0 rgba(255,255,255,.55)}
+html[data-scene=dark] .app .card{box-shadow:0 8px 26px rgba(0,8,24,.35),inset 0 1px 0 rgba(200,230,255,.25)}
+html[data-scene] .footer-note,html[data-scene] .learn-intro,html[data-scene] .app .top-status:not(:empty),html[data-scene] .learn-side{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:10px 14px}
+html[data-scene] .footer-row .share-btn,html[data-scene] .learn-back{background:var(--card);color:var(--text);padding:6px 14px;border-radius:20px}
+html[data-scene] .learn-back{border:1px solid var(--card-border)}
+html[data-scene] .app{padding-bottom:max(30vh,190px)}   /* room at the end of the page to see the hills */
+.ring-num,.ring-lbl{color:var(--rc)}
+@media(prefers-color-scheme:dark){.ring-num,.ring-lbl{color:color-mix(in srgb,var(--rc) 52%,#fff)}}
+html[data-scene] .learn-intro{margin-bottom:10px}

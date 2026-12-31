@@ -9,7 +9,7 @@
 // Forecast caches and sync's own bookkeeping are never sent.
 // Only real settings are synced. Caches, per-device choices and anything left over from older
 // versions of the app stay on the device, so a big leftover can't block syncing.
-var SYNC_ALLOW=/^(default_loc|wu_api_key|sliders_locked|sleep_(on|from|to|tlo|thi)|pref_(tlo|thi|rain)|liv_prefs(_v3)?|liv_sort|comfort_(unit|theme|stars|settings|onboarded|liv_feature_v1|set_hint)|indoor_rooms|indoor_deleted|sky_bortle)$/;
+var SYNC_ALLOW=/^(default_loc|wu_api_key|sliders_locked|sleep_(on|from|to|tlo|thi)|pref_(tlo|thi|rain)|liv_prefs(_v3)?|liv_sort|comfort_(unit|theme|stars|settings|onboarded|liv_feature_v1|set_hint)|indoor_rooms|indoor_deleted|sky_bortle|wear_prefs)$/;
 var SYNC_SKIP={test:function(k){return !SYNC_ALLOW.test(k);}};
 var SYNC_MAXV=200000;
 // The Workers only exist at the main address. A copy of the app opened from another one (a pages.dev address,
@@ -117,6 +117,8 @@ function syncNow(all){
       }
     }finally{_syncApplying=false;}
     syncSaveMeta(m);
+    // A setting the server doesn’t know yet (its own list is older than the app’s) stays waiting, and is tried again
+    for(var sk in changes)if(!j.keys[sk])top=Math.min(top,changes[sk].t-1);
     _syncSet.call(localStorage,"sync_sent",String(top));
     _syncSet.call(localStorage,"sync_at",String(Date.now()));
     _syncErr=null;_syncBusy=false;
@@ -145,7 +147,10 @@ function syncReloadIfChanged(changed){
   try{sessionStorage.setItem("sync_reload",String(Date.now()));}catch(e){}
   location.reload();
 }
-function syncStartup(){if(syncCode())syncNow().then(syncReloadIfChanged);}
+function syncStartup(){
+  // What to wear preferences saved before they were on the list above: count them as just changed
+  try{var m=syncMeta();if(localStorage.getItem("wear_prefs")&&!m.wear_prefs){m.wear_prefs=Date.now();syncSaveMeta(m);}}catch(e){}
+  if(syncCode())syncNow().then(syncReloadIfChanged);}
 document.addEventListener("visibilitychange",function(){
   if(!syncCode())return;
   if(document.visibilityState==="visible")syncNow().then(syncReloadIfChanged);else syncFlush();
