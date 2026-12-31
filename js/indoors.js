@@ -78,7 +78,9 @@ function indStateAt(evs,t){
 }
 // Left on so long without a word that it may have been forgotten: that stretch isn't learned from
 function indUnsure(evs,k,st,t){
-  if(!st||!st.on||t<=st.seen+IND_KIND[k].stale*3600000)return false;
+  // A fire is only good for as long as its wood, give or take
+  var hrs=k==="heat"&&st&&st.ev&&indBurns(st.ev.dev)&&evs.some(function(e){return e.load;})?(st.ev.load==="big"?14:7):IND_KIND[k].stale;
+  if(!st||!st.on||t<=st.seen+hrs*3600000)return false;
   for(var i=0;i<evs.length;i++)if(evs[i].k===k&&evs[i].t>t&&evs[i].t<=Date.now())return!!evs[i].u;
   return true;
 }
@@ -88,13 +90,14 @@ function indMain(st){return st.cool&&st.cool.on?"cool":st.heat&&st.heat.on?"heat
 function indSegs(room,t0,t1){
   var evs=indEvents(room);if(!evs.length||t0<evs[0].t||t1<t0)return null;
   var cuts=[t0];evs.forEach(function(e){if(e.t>t0&&e.t<t1)cuts.push(e.t);});cuts.push(t1);
-  var out=[];
+  var out=[],fuel=evs.some(function(e){return e.load;});      // loads only count once you've started logging them
   for(var i=1;i<cuts.length;i++){
     var a=cuts[i-1],b=cuts[i];if(b<=a&&cuts.length>2)continue;
     var st=indStateAt(evs,a),k=indMain(st),x=st[k],p=out[out.length-1],ev=x&&x.ev;
     ["window","cool","heat","evap"].forEach(function(q){if(indUnsure(evs,q,st[q],b))out.unsure=true;});
-    if(p&&p.st===k&&p.set===(ev&&ev.set)&&p.dev===(ev&&ev.dev)){p.b=(b-t0)/3600000;continue;}
+    if(p&&p.st===k&&p.set===(ev&&ev.set)&&p.dev===(ev&&ev.dev)){p.b=(b-t0)/3600000;if(p.loads)p.loads=indLoads(evs,b-1,t0);continue;}
     out.push({a:(a-t0)/3600000,b:(b-t0)/3600000,st:k,set:ev?ev.set:undefined,dev:ev?ev.dev:undefined,since:x?(a-x.since)/3600000:0});
+    if(fuel&&k==="heat"&&ev&&indBurns(ev.dev))out[out.length-1].loads=indLoads(evs,b-1,t0);
   }
   return out;
 }
@@ -334,7 +337,7 @@ function indRun(m,q,sg,R,F,G,eqAt,outAt){
     if(z.st==="window"&&q.tauW)nx=r+(outAt(h)+q.c-r)*(1-Math.exp(-dt/q.tauW));
     else if(z.st==="cool"){nx=indStep(m,r,f,eq,g-q.cool,q.kr,dt);if(z.set!=null)nx=Math.min(free,Math.max(z.set,nx));}
     else if(z.st==="heat"){
-      var X=q.heat(z.dev),fire=indBurns(z.dev);if(fire)X*=1-Math.exp(-t/0.75);
+      var X=q.heat(z.dev),fire=indBurns(z.dev);if(fire)X*=(1-Math.exp(-t/0.75))*(z.loads&&z.loads.length?indFuel(z.loads,h,q.life||IND_LIFE,q.glow):1);
       nx=indStep(m,r,f,eq,fire?X:g+X,q.kr,dt);if(fire)g=X;else if(z.set!=null)nx=Math.max(free,Math.min(z.set,nx));}
     if(!(z.st==="heat"&&indBurns(z.dev)))g=q.glow?g*Math.exp(-dt/q.glow):0;
     r=nx;f=z.st==="closed"?eq+(f-eq)*Math.exp(-dt/m.tau):r+(f-r)*Math.exp(-dt/IND_TF);
@@ -342,7 +345,7 @@ function indRun(m,q,sg,R,F,G,eqAt,outAt){
   return{R:r,F:f,G:g};
 }
 function indTherm(room,m){
-  var th={cool:null,heat:{},kr:0,nR:0,glow:0,nG:0,F:null,nCool:0,nHeat:{},win:null,nWin:0},face=indFace(room);
+  var th={cool:null,heat:{},kr:0,nR:0,glow:0,nG:0,F:null,nCool:0,nHeat:{},win:null,nWin:0,life:indLife(room)},face=indFace(room);
   var R=indReads(room).filter(function(x){return x.e&&x.out!=null;});
   if(R.length<2)return th;
   var hs=indHeaters(room),dev=function(x){return x.dev||(hs.length===1?hs[0]:null);};
@@ -377,7 +380,7 @@ function indTherm(room,m){
   var len=function(sg,f){return sg.reduce(function(s,z){return s+(f(z)?z.b-z.a:0);},0);};
   function run(p,q){
     var a=R[p.i],b=R[p.j],H=gap(a,b),ea=eqOf(a),eb=eqOf(b),lin=function(u,v){return function(h){return u+(v-u)*h/H;};};
-    var full={kr:q.kr!=null?q.kr:th.kr,cool:q.cool||0,heat:q.heat||function(){return 0;},glow:q.glow||0,tauW:q.tauW||m.tauW,c:q.c!=null?q.c:m.c};
+    var full={kr:q.kr!=null?q.kr:th.kr,cool:q.cool||0,heat:q.heat||function(){return 0;},glow:q.glow||0,tauW:q.tauW||m.tauW,c:q.c!=null?q.c:m.c,life:q.life||th.life};
     return indRun(m,full,p.sg,a.tin,F[p.i],q.G||0,lin(ea,eb),lin(a.out,b.out)).R;
   }
   // The value on a grid that misses the readings by least, starting from a typical one
@@ -400,11 +403,12 @@ function indTherm(room,m){
   th.nR=off.length;
   if(off.length>=2)th.kr=fit([0,0.05,0.1,0.15,0.2,0.3,0.4,0.55,0.75,1],0.25,0.35,off,function(v,p){return run(p,{kr:v})-R[p.j].tin;});
   // Speeds. Readings where the room was already at its setting say nothing about it.
-  var pc=[],ph={},pw=[];
+  var pc=[],ph={},pw=[],pf={norm:[],big:[]};
   R.forEach(function(x,j){
     if(!j)return;
-    var i=j-1,p=R[i],H=gap(p,x);if(H<0.3||H>6)return;
+    var i=j-1,p=R[i],H=gap(p,x);if(H<0.3||H>13)return;
     var sg=segs(i,j);if(!sg)return;
+    var fz=sg.filter(function(z){return z.loads&&z.loads.length;})[0];if(H>6&&!fz)return;
     var tracked=!!(p.trk&&x.trk);if(!tracked&&(H>3||(indOnSt(p.st)&&p.st!==x.st)))return;
     var is=function(k){return function(z){return z.st===k;};},lc=len(sg,is("cool")),lh=len(sg,is("heat")),lw=len(sg,is("window")),le=len(sg,is("evap"));
     var tail=sg[sg.length-1].st==="closed"?sg[sg.length-1].b-sg[sg.length-1].a:0,o={i:i,j:j,sg:sg};
@@ -415,6 +419,8 @@ function indTherm(room,m){
     }else if(lh>=0.25&&!lc&&!lw){
       var y=sg.filter(is("heat"))[0],d=y.dev||(hs.length===1?hs[0]:null);if(!d||(y.set!=null&&!indBurns(d)&&p.tin>y.set-1))return;
       o.sg=sg.map(function(w){var c={};for(var q in w)c[q]=w[q];if(c.st==="heat"){c.dev=d;if(indBurns(d))c.set=undefined;}return c;});
+      // A reading taken as the wood runs out, or after, says how long that load lasted rather than how hot the fire is
+      if(fz&&indBurns(d)){var ll=fz.loads[fz.loads.length-1],kd=ll.big?"big":"norm";if(H-ll.h>th.life[kd]*0.7){pf[kd].push(o);return;}if(H>6)return;}
       (ph[d]=ph[d]||[]).push(o);
     }else if(lw>=0.25&&!lc&&!lh&&Math.abs(p.tin-(p.out+x.out)/2)>=2)pw.push(o);
   });
@@ -422,6 +428,11 @@ function indTherm(room,m){
   th.nCool=pc.length;if(pc.length>=2)th.cool=fit(grid,IND_P0.cool,IND_P0.cool,pc,function(v,p){return run(p,{cool:v})-R[p.j].tin;});
   hs.forEach(function(d){var l=ph[d]||[],typ=IND_P0[d]||2.5;th.nHeat[d]=l.length;
     if(l.length>=2)th.heat[d]=fit(grid,typ,typ,l,function(v,p){return run(p,{heat:function(){return v;}})-R[p.j].tin;});});
+  var bd0=indFireDev(room);
+  if(bd0)["norm","big"].forEach(function(k){if(pf[k].length<2)return;
+    var Pf=th.heat[bd0]||IND_P0[bd0],l0=th.life;
+    var v0=fit(k==="big"?[3,4,5,6,7,8,9,10,11,12]:[1,1.5,2,2.5,3,3.5,4,5,6],l0[k],k==="big"?3:1.5,pf[k],function(v,p){var L={norm:l0.norm,big:l0.big};L[k]=v;return run(p,{heat:function(){return Pf;},life:L})-R[p.j].tin;});
+    th.life={norm:l0.norm,big:l0.big,n:l0.n+pf[k].length,nb:l0.nb};th.life[k]=v0;});
   // Two readings either side of an open window show how fast it works, however far it was open
   th.nWin=pw.length;
   if(pw.length>=2){var bw=null;
@@ -458,6 +469,7 @@ function indThermText(room,m){
     if(s>0.2)o.push("<b>Switched off:</b> with "+indDeg(32)+" outside, a room at "+indDeg(23)+" climbs about "+per(s)+" in 2 hours if it was only cooled for 2 hours"+(s-l>=0.15?", or "+per(l)+" if it was cooled for 8":"")+".");
   }
   if(room.win&&th.win)o.push("<b>Window:</b> open the way you usually have it, the room gets halfway to the outside temperature in about "+(th.win.tauW*0.7<0.9?Math.round(th.win.tauW*0.7*6)*10+" minutes":(Math.round(th.win.tauW*0.7*2)/2)+" hour"+(Math.round(th.win.tauW*0.7*2)/2===1?"":"s"))+" (from "+th.nWin+" readings).");
+  var lt=indLifeText(room);if(lt)o.push(lt);
   return o.length?"<div style='margin-top:8px'>"+o.join("<br>")+"</div>":"";
 }
 
@@ -518,7 +530,7 @@ function indPlan(room,fc,aq){
     curSt=indMain(sure);var cs=cur[curSt];if(cs&&cs.ev){curSet=cs.ev.set!=null?cs.ev.set:null;curDev=cs.ev.dev;}
     onH=curSt==="heat"&&cs.since?(now-cs.since)/3600000:0;
     // Carry the last reading forward to now through whatever has been on since
-    var sg=last&&old<=12?indSegs(room,last.t,now):null,t0=Date.parse(H.time[i0]+":00Z")-(fc.utc_offset_seconds||0)*1000;
+    var sg=last&&old<=(curSt==="heat"&&indBurns(curDev)&&indLoads(indEvents(room),now,now).length>1?30:12)?indSegs(room,last.t,now):null,t0=Date.parse(H.time[i0]+":00Z")-(fc.utc_offset_seconds||0)*1000;
     if(sg&&!sg.unsure&&old>0.08){
       var at=function(A){return function(h){var x=i0+(last.t+h*3600000-t0)/3600000,k=Math.max(0,Math.min(A.length-2,Math.floor(x))),u=A[k],v=A[k+1];return u==null?v:v==null?u:u+(v-u)*Math.max(0,Math.min(1,x-k));};},oa=at(T),sa=at(S);
       sg.forEach(function(z){if(z.st==="cool"&&z.set==null)z.set=room.acSet!=null?room.acSet:22;if(z.st==="heat"&&z.dev==null)z.dev=hts[0];if(z.st==="heat"&&z.set==null&&!indBurns(z.dev))z.set=room.heatSet!=null?room.heatSet:21;});
@@ -534,7 +546,7 @@ function indPlan(room,fc,aq){
   }else if(curSt==="heat")onH=3;
   // Walls and furniture (F), any glow left from a fire (G), and how long the heating has been on
   var kr=th.kr,hDev=null;if(F==null)F=R;
-  if(curSt==="heat"){hDev=curDev||(hts.length===1?hts[0]:null);if(indBurns(hDev)&&th.glow&&!G)G=th.heat[hDev]||0;}
+  if(curSt==="heat")hDev=curDev||(hts.length===1?hts[0]:null);
   var hours=[],Rc=R,Fc=F,Gc=G,night=null,nightEnd=-1;
   var fade=th.glow?Math.exp(-1/th.glow):0,relax=1-Math.exp(-1/m.tau),soak=1-Math.exp(-1/IND_TF);
   // The room after an hour of cooling, or of heating with d: no faster than it has shown it can go
@@ -545,7 +557,7 @@ function indPlan(room,fc,aq){
     return Math.max(C,Math.min(hold,indStep(m,R,F,eq,P,kr,1)));
   }
   // Which heater a cold spell starting at hour s would use
-  function pickFor(s,b){var n=0,mn=99;for(var j=s;j<=Math.min(N,s+14);j++){if(T[i0+j]==null)break;if(T[i0+j]<b.lo-2){n++;mn=Math.min(mn,T[i0+j]);}else if(n)break;}return indPickHeat(room,Math.max(1,n),mn);}
+  function pickFor(s,b){var n=0,mn=99;for(var j=s;j<=Math.min(N,s+14);j++){if(T[i0+j]==null)break;if(T[i0+j]<b.lo-2){n++;mn=Math.min(mn,T[i0+j]);}else if(n)break;}return indPickHeat(room,Math.max(1,n),mn,true);}      // fires are planned on their own (indoors-fire.js)
   // Does cooling or heating have to start now to have the room right when it's next needed? Only
   // asked once its speed is known. dir −1 cooling, 1 heating.
   function startNow(s,R0,dir,going){
@@ -622,15 +634,31 @@ function indPlan(room,fc,aq){
     }
     return false;
   }
+  // The fire, if there is one: worked out first, as it's planned an evening at a time
+  var oth=hts.filter(function(d){return!indBurns(d);}),fire0=curSt==="heat"&&indBurns(curDev||(hts.length===1?hts[0]:null)),ls0=trk?indLoads(indEvents(room),now,now):[];
+  if(fire0&&!ls0.length)ls0=[{h:0}];
+  var fp=indFirePlan(room,{m:m,T:T,S:S,H:H,i0:i0,N:N,R:R,F:F,G:G,live:fire0,lit:-Math.max(onH,0),loads:fire0?ls0:[],others:oth.length>0,fc:fc,asleep:function(i){return indAsleep(room,H.time[i]);}});
+  var fireAt=-99;
   for(var s=0;s<=N;s++){
     var i=i0+s,out=T[i];if(out==null)break;
+    if(fp){G=fp.X[s]||0;Gc=fp.X0[s]||0;}
     var band=indBand(room,H.time[i]),aim=band;
     if(!aim)for(var j=1;j<=6&&i+j<T.length;j++){aim=indBand(room,H.time[i+j]);if(aim)break;}
     var eqm=m.a+m.b*out+m.g*S[i]+(m.recent||0)*Math.exp(-s/12);
     var C=indStep(m,R,F,eqm,G,kr,1),W=R+(out+m.c-R)*kW,act="closed",note=null;
     var prevAct=hours.length?hours[hours.length-1].act:(curSt==="cool"||curSt==="heat"||(trk&&curSt==="window")?curSt:null),asleep=asleepAt(i);
+    if(prevAct==="heat"&&(hours.length?indBurns(hours[hours.length-1].dev):fire0))prevAct=null;
     if(prevAct!=="cool")curSet=null;   // its present setting lasts until it's next switched off
     var Rc0=Rc;Rc=indStep(m,Rc,Fc,eqm,Gc,kr,1);Fc+=(eqm-Fc)*relax;Gc*=fade;
+    // While the fire's warming the room nothing else is needed, and the windows stay shut for the night
+    // (nor is the aircon wanted if the fire has left it a bit warm: on a night like that it soon cools down)
+    if(fp&&G>0.3)fireAt=s;
+    if(fp&&(G>0.3||s-fireAt<=8&&out<R-4&&R>(aim?aim.hi:23)-1)){
+      if(asleep&&s>nightEnd){nightEnd=s;while(nightEnd+1<=N&&asleepAt(i0+nightEnd+1))nightEnd++;night={mode:"closed",end:nightEnd};}
+      var fd=!!fp.fed[s];
+      hours.push({i:i,t:H.time[i],out:out,R:R,Rn:C,Rc:Rc,Rc0:Rc0,band:band,act:fd?"heat":"closed",note:null,sun:S[i],asleep:asleep,fan:false,dev:fd?fp.dev:null,ember:!fd,hot:false,care:null});
+      F+=fd?(C-F)*soak:(eqm-F)*relax;onH=0;R=C;continue;
+    }
     if(asleep&&s>nightEnd){
       night=planNight(s,R);nightEnd=night.end;
       // Never swap a running aircon for air that's warmer than the room
@@ -654,6 +682,7 @@ function indPlan(room,fc,aq){
       // (A shut room in the sun can warm up faster than one with a window open to hotter air, but that's a
       // reason to shut the blinds or run the aircon, not to open up.)
       var airs=out<=R-(prevAct==="window"?-0.3:0.5)||(out>R&&R<aim.lo&&W<=aim.hi);
+      if(out<R&&R<=aim.lo+0.5)airs=false;                            // never let cold air into a room that's already cold
       // With the aircon running, outside has to be cool enough to take over from it
       if(prevAct==="cool"&&R>aim.lo)airs=out<=R-1&&(out+m.c<=aim.hi||flush&&W<=aim.hi+0.3);
       if(airs&&(cost(W)<cost(C)-0.05||flush||(keepOpen&&!why))){if(why)note=why;else act="window";}
@@ -665,7 +694,7 @@ function indPlan(room,fc,aq){
     // Once on, it stays on while the room would drift past your limit with it off. A room that's
     // already cool doesn't mean it's time to switch off; the unit's own thermostat idles it.
     if(band&&prevAct==="cool"&&act!=="window"&&indCanCool(room)&&wouldRebound(s,R,1)){act="cool";Rn=coolHour(R,F,eqm,C,curSet!=null?curSet+(m.lag||0)*Math.max(0,out-28):indCoolHold(room,m,band,out));}
-    else if(band&&prevAct==="heat"&&act!=="window"&&indHeaters(room).length&&wouldRebound(s,R,-1)){act="heat";Rn=heatHour(R,F,eqm,C,indHeatHold(room,band),hDev=hDev||pickFor(s,band),onH);}
+    else if(band&&prevAct==="heat"&&act!=="window"&&oth.length&&wouldRebound(s,R,-1)){act="heat";Rn=heatHour(R,F,eqm,C,indHeatHold(room,band),hDev=hDev||pickFor(s,band)||oth[0],onH);}
     // Windows open and cooling the room: keep them open (with the fan, if there is one) unless the
     // room is well over your limit, outside isn't cool enough to fix that, and there's an aircon to run instead
     else if(band&&act==="window"&&(Rn<=band.hi+2||out+m.c<=band.hi||!indCanCool(room))){}
@@ -679,27 +708,25 @@ function indPlan(room,fc,aq){
       else if(indHas(room,"fan")&&Rn<=band.hi+2.5){act="fan";}
       else act="hot";
     }else if(band&&Rn<band.lo-0.3){
-      act=indHeaters(room).length?"heat":"cold";
-      if(act==="heat"){if(prevAct!=="heat")hDev=pickFor(s,band);Rn=heatHour(R,F,eqm,C,indHeatHold(room,band),hDev,onH);}
+      if(prevAct!=="heat")hDev=pickFor(s,band);
+      act=hDev?"heat":"cold";
+      if(act==="heat"){Rn=heatHour(R,F,eqm,C,indHeatHold(room,band),hDev,onH);}
     }
     // Not needed yet, but it will be, and this is how long it takes
-    if(act==="closed"&&!asleep&&prevAct==="heat"&&hDev&&indBurns(hDev)&&th.heat[hDev]&&onH<3&&s>0&&Rn<(aim||room.day||IND_WHO).hi){
-      act="heat";Rn=heatHour(R,F,eqm,C,(aim||room.day||IND_WHO).hi,hDev,onH);     // a fire, once lit, burns for a few hours
-    }
     if(act==="closed"&&!asleep){
       var nb=null;for(var nj=1;nj<=6&&i+nj<T.length&&!nb;nj++)nb=indBand(room,H.time[i+nj]);
       if(nb&&th.cool&&indCanCool(room)&&startNow(s,R,-1,prevAct==="cool")){act="cool";Rn=coolHour(R,F,eqm,C,indCoolHold(room,m,nb,out));}
-      else{var hd=nb&&hts.length?startNow(s,R,1,prevAct==="heat"):false;
+      else{var hd=nb&&oth.length?startNow(s,R,1,prevAct==="heat"):false;
         if(hd){act="heat";if(prevAct!=="heat")hDev=hd;Rn=heatHour(R,F,eqm,C,indHeatHold(room,nb),hDev,onH);}}
     }
     var fanToo=act==="window"&&band&&indHas(room,"fan")&&Rn>band.hi+0.2&&out<Rn;
     hours.push({i:i,t:H.time[i],out:out,R:R,Rn:Rn,Rc:Rc,Rc0:Rc0,band:band,act:act,note:note,sun:S[i],asleep:asleep,fan:fanToo,
-      dev:act==="heat"?hDev:null,hot:!!(aim&&hotDay(i,aim)),care:act==="window"&&out<R?indWinOk(fc,aq,i,true):null});
+      dev:act==="heat"?hDev:null,noFire:act==="cold"&&fp?fp.why(s):"",hot:!!(aim&&hotDay(i,aim)),care:act==="window"&&out<R?indWinOk(fc,aq,i,true):null});
     if(act==="heat"){onH++;if(indBurns(hDev)&&th.glow)G=(th.heat[hDev]||0)*(1-Math.exp(-onH/0.75));}else{onH=0;G*=fade;}
     if(act==="closed"||act==="fan"||act==="hot"||act==="cold")F+=(eqm-F)*relax;else F+=(Rn-F)*soak;
     R=Rn;
   }
-  return{m:m,hours:hours,from:from,last:last,curSt:curSt,curDev:curDev,carried:carried,trk:trk,cur:cur};
+  return{m:m,hours:hours,from:from,last:last,curSt:curSt,curDev:curDev,carried:carried,trk:trk,cur:cur,fire:fp};
 }
 // Consecutive hours with the same action, as periods
 function indPeriods(hours,act,gap){
@@ -722,10 +749,23 @@ function indHr(fc,i){
 function indDeg(c){return String(Math.round(toDisp(c))).replace("-","−")+"°";}
 function indDeg2(d){return(useFahrenheit?Math.round(d*1.8):Math.round(d*10)/10)+"\u00B0";}
 function indDeg1(c){return String(toDisp(c).toFixed(1)).replace("-","−")+unitSym();}
+// When a wood heater or fireplace is worth lighting: only on days whose high stays under one limit, and only if the room
+// would otherwise drop under another. Set per room; never set means 16° for both, and null (left blank) means no limit.
+var IND_FIRE=16;
+function indFireLim(room,k){return room[k]===undefined?IND_FIRE:room[k];}
+// The high of the day an hour belongs to. The small hours count as the evening before, when the fire would be lit.
+function indDayHigh(fc,i){
+  var t=fc.hourly.time[i],d=t.slice(0,10),D=fc.daily||{},mx=null;
+  if(+t.slice(11,13)<5)d=new Date(Date.parse(d)-864e5).toISOString().slice(0,10);
+  var k=D.time?D.time.indexOf(d):-1;
+  if(k>=0&&D.temperature_2m_max&&D.temperature_2m_max[k]!=null)return D.temperature_2m_max[k];
+  fc.hourly.time.forEach(function(x,j){var v=fc.hourly.temperature_2m[j];if(x.slice(0,10)===d&&v!=null&&(mx===null||v>mx))mx=v;});
+  return mx;
+}
 // Which heater to suggest for a cold spell: wood for long cold evenings and nights, reverse
 // cycle for short top-ups, the open fire only when there's nothing else
-function indPickHeat(room,hrs,minOut){
-  var h=indHeaters(room);if(!h.length)return null;
+function indPickHeat(room,hrs,minOut,noFire){
+  var h=indHeaters(room).filter(function(d){return!noFire||!indBurns(d);});if(!h.length)return null;
   var long=hrs>=4&&minOut<12;
   if(long&&h.indexOf("wood")>=0)return"wood";
   if(h.indexOf("rcac")>=0)return"rcac";
@@ -801,7 +841,7 @@ function indAdvice(room,plan,fc){
       :"It’s "+indDeg(H[0].out)+" outside, and left open the room would get cooler than you want.","#7a7000");
   }
   // Something running that isn't needed any more
-  if(plan.trk&&!toldOff&&(plan.curSt==="cool"||plan.curSt==="heat")&&H[0].act!==plan.curSt){
+  if(plan.trk&&!toldOff&&(plan.curSt==="cool"||plan.curSt==="heat")&&H[0].act!==plan.curSt&&!(plan.fire&&plan.fire.live&&(plan.fire.end<=0.5||H[0].band&&H[0].R<H[0].band.lo+0.5))){
     var again=null;for(var ag=0;ag<H.length&&again==null;ag++)if(H[ag].act===plan.curSt)again=ag;
     var fire=plan.curSt==="heat"&&indBurns(plan.curDev);
     if(again==null||again>1)line(plan.curSt==="cool"?"❄️":"🔥",fire?"You can let the fire burn down":"You can turn the "+(plan.curSt==="cool"?"aircon":"heating")+" off now",
@@ -820,7 +860,7 @@ function indAdvice(room,plan,fc){
   }
   // Blinds: when sun on the windows would push the room over its limit
   if(plan.m.face!=="shade"&&plan.m.g>0.5){
-    var sunny=H.map(function(h,k){return k;}).filter(function(k){var h=H[k];return plan.m.g*h.sun>=1&&h.Rc>((h.band||room.day||{}).hi||25)-1.5;});
+    var sunny=H.map(function(h,k){return k;}).filter(function(k){var h=H[k];return h.out>=18&&plan.m.g*h.sun>=1&&h.Rc>((h.band||room.day||{}).hi||25)-1.5;});
     if(sunny.length){
       var s0=sunny[0],s1=s0;while(sunny.indexOf(s1+1)>=0)s1++;
       // Asleep when the sun arrives: close them before bed
@@ -884,22 +924,17 @@ function indAdvice(room,plan,fc){
     line("🥵","Too warm from "+indHr(fc,H[p.s].i)+" to "+indHr(fc,H[p.e].i+1),"The room is heading for about "+indDeg(Math.max.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.Rn;})))+", and there’s no cooling set up for it. Keep blinds shut during the day.","#b05010");
   });
   // Heating
-  indPeriods(H,"heat",4).forEach(function(p){cur=p.s;
+  if(plan.fire)indFireAdvice(room,plan,fc,function(k,icon,head,body,col){cur=k;line(icon,head,body,col);});
+  indPeriods(H.map(function(h){return h.act==="heat"&&indBurns(h.dev)?{act:"fire"}:h;}),"heat",4).forEach(function(p){cur=p.s;
     var seg=H.slice(p.s,p.e+1),lowR=Math.min.apply(null,seg.map(function(h){return h.Rc;})),minOut=Math.min.apply(null,seg.map(function(h){return h.out;}));
-    var bd=firstBand(p),th=plan.m.th,dev=(p.s===0&&plan.curSt==="heat"&&plan.curDev&&indHeaters(room).indexOf(plan.curDev)>=0?plan.curDev:null)||(seg[0].dev&&th.heat[seg[0].dev]?seg[0].dev:indPickHeat(room,seg.length,minOut)),E=IND_EQ[dev],lim=bd.lo,start=p.s===0?"now":addH(p.s,th.heat[dev]?0:E.lead);
+    var bd=firstBand(p),th=plan.m.th,dev=(p.s===0&&plan.curSt==="heat"&&plan.curDev&&indHeaters(room).indexOf(plan.curDev)>=0?plan.curDev:null)||(seg[0].dev||indPickHeat(room,seg.length,minOut)),E=IND_EQ[dev],lim=bd.lo,start=p.s===0?"now":addH(p.s,indHeatLead(plan,p.s));
     if(p.s===0&&plan.curSt==="heat"){
       line(E.e||"🔥","Keep the heating going until "+indHr(fc,H[p.e].i+1),
         "The room’s at "+indDeg(H[0].R)+" with it on. Off now, it would "+(indDeg(lowR)===indDeg(lim)?"drop just under your ":"drop to about "+indDeg(lowR)+", under your ")+indDeg(lim)+(bd.sleep?" for sleeping":"")+"."+(cut(p)||(room.heatSet!=null&&room.heatSet<lim&&!indBurns(dev))?"":reach(p,1,lim,th.heat[dev]))+(dev==="wood"||dev==="fire"?(midSleep(p.e+1)?" Load it so it burns down around "+indHr(fc,H[p.e].i+1)+"; the room holds its warmth from then until you get up.":""):timerOff(p,"its",true)),"#b05010");
       return;
     }
-    // A fire can't be lit in your sleep: light it before bed instead
-    if((dev==="wood"||dev==="fire")&&midSleep(p.s)){var bb=bedBefore(p.s);start="bedtime ("+indHr(fc,H[Math.max(0,bb-1)].i+1)+")";}
     var head,body="Without it the room would "+(indDeg(lowR)===indDeg(lim)?"drop just under your ":"drop to about "+indDeg(lowR)+", under your ")+indDeg(lim)+(bd.sleep?" for sleeping":"")+"."+(cut(p)||(room.heatSet!=null&&room.heatSet<lim&&!indBurns(dev))?"":reach(p,1,lim,th.heat[dev]));
-    if(dev==="wood"){head=(p.s===0?"Light the wood heater now":"Light the wood heater by "+start)+" — cold until "+indHr(fc,H[p.e].i+1);
-      body+=th.heat.wood?(indHas(room,"woodFan")?" Run its fan to spread the heat.":""):" It takes an hour or two to warm the room"+(indHas(room,"woodFan")?"; run its fan to spread the heat.":".");}
-    else if(dev==="fire"){head=(p.s===0?"Light the fire now":"Light the fire by "+start)+" — cold until "+indHr(fc,H[p.e].i+1);
-      body+=" An open fire mostly warms the area in front of it and draws cold air in elsewhere, so close doors to other rooms.";}
-    else{var nm=dev==="rcac"?"Air conditioner on heat":dev==="portableHeat"?"Portable unit on heat":"Heater";
+    {var nm=dev==="rcac"?"Air conditioner on heat":dev==="portableHeat"?"Portable unit on heat":"Heater";
       var recH=indHeatRec(bd);
       body+=room.heatSet==null?" Set it to "+indDeg(recH)+".":room.heatSet<lim?" Your usual "+indDeg(room.heatSet)+" is below that, so set it to "+indDeg(recH)+".":"";
       head=midSleep(p.s)?nm+": set its timer to come on at "+indHr(fc,H[p.s].i)+(cut(p)||!H[p.e+1].asleep?"":" and off at "+indHr(fc,H[p.e].i+1)):nm+" from "+start+(cut(p)?"":" to "+indHr(fc,H[p.e].i+1));
@@ -908,6 +943,13 @@ function indAdvice(room,plan,fc){
     line(E.e||"🔥",head,body,"#b05010","Without it the room would drop to about "+indDeg(lowR)+".");
   });
   indPeriods(H,"cold").forEach(function(p){cur=p.s;
+    var no=H[p.s].noFire,lowC=indDeg(Math.min.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.Rn;}))),nap=H[p.s].asleep;
+    if(no){
+      line("🛏️","A bit cool "+(p.s===0?"until ":"from "+indHr(fc,H[p.s].i)+" to ")+indHr(fc,H[p.e].i+1),
+        "The room gets down to about "+lowC+". "+(no==="time"?"It’s earlier in the day than you’d light the fire.":no==="choice"?"You’ve chosen to let the fire burn down.":no==="out"?"The fire will have gone out by then.":no==="late"?"It’s too late in the evening for a fire to be worth lighting.":no==="day"?"The day’s high is "+indDeg(indDayHigh(fc,H[p.s].i))+", so it’s not fire weather by your "+indDeg(indFireLim(room,"fireMax"))+" limit.":"The room should stay above the "+indDeg(indFireLim(room,"fireIn"))+" you’ve set for lighting the fire.")
+        +(nap?" An extra blanket or two should do it.":" A jumper should do it."),"#2a6fb4");
+      return;
+    }
     line("🥶","Cold from "+indHr(fc,H[p.s].i)+" to "+indHr(fc,H[p.e].i+1),"The room is heading for about "+indDeg(Math.min.apply(null,H.slice(p.s,p.e+1).map(function(h){return h.Rn;})))+", and there’s no heating set up for it. Extra layers and bedding.","#2a6fb4");
   });
   out.sort(function(x,y){return x.k-y.k;});
@@ -919,6 +961,14 @@ function indAdvice(room,plan,fc){
   return out;
 }
 
+// Hours ahead of the cold that heating should start, until the room's own speed has been learned. 0 once it has, or for a
+// fire lit at bedtime. The advice and the bar on the chart both use it, so they agree.
+function indHeatLead(plan,k){
+  var h=plan.hours[k];if(!k||!h.dev||h.asleep||indBurns(h.dev)||plan.m.th.heat[h.dev])return 0;
+  var n=Math.min(k,Math.round(IND_EQ[h.dev].lead));
+  for(var j=1;j<=n;j++)if(plan.hours[k-j].asleep)return j-1;
+  return n;
+}
 // ── Chart: next 36 hours ───────────────────────────────────────────────────
 var IND_ACT={window:{c:"#1f9bb8",e:"🪟",n:"Window open"},cool:{c:"#2a6fd0",e:"❄️",n:"Aircon on"},evap:{c:"#2aa0b0",e:"💧",n:"Evaporative cooler"},
   fan:{c:"#62a8d6",e:"🌀",n:"Fan on"},heat:{c:"#d06020",e:"🔥",n:"Heating on"},hot:{c:"#c03020",e:"🥵",n:"Too warm"},cold:{c:"#5060c0",e:"🥶",n:"Too cold"}};
@@ -950,11 +1000,11 @@ function indChart(plan,fc,room){
   for(var v=Math.ceil(lo/5)*5;v<=hi;v+=5)s+="<line x1='"+x0+"' x2='"+(Wp-8)+"' y1='"+y(v).toFixed(1)+"' y2='"+y(v).toFixed(1)+"' class='gl'/>";
   all.forEach(function(h){var hr=parseInt(h.t.slice(11,13),10);if(hr%6!==0)return;
     var lab=hr===0?new Date(Date.parse(h.t.slice(0,10))).toLocaleDateString("en-AU",{weekday:"short",timeZone:"UTC"}):fcHourLabel(fc,h.i);
-    s+="<line x1='"+x(h.k).toFixed(1)+"' x2='"+x(h.k).toFixed(1)+"' y1='"+yB+"' y2='"+(yB+3)+"' class='gl'/><text x='"+x(h.k).toFixed(1)+"' y='"+(yB+13)+"' class='tk"+(hr===0?" day":"")+"' text-anchor='middle'>"+lab+"</text>";});
+    s+="<line x1='"+x(h.k).toFixed(1)+"' x2='"+x(h.k).toFixed(1)+"' y1='"+yB+"' y2='"+(yB+3)+"' class='gl'/><text x='"+x(h.k).toFixed(1)+"' y='"+(yB+13)+"' class='tk"+(hr===0?" day":"")+"' text-anchor='"+(x(h.k)>Wp-14?"end":"middle")+"'>"+lab+"</text>";});
   // what to do, along the top (future only)
   Object.keys(IND_ACT).forEach(function(a){var A=IND_ACT[a];
     indPeriods(H,a,a==="heat"?4:a==="window"?0:2).forEach(function(p){
-      var xa=x(p.s||nf),xb=x(Math.min(n-1,p.e+1)),wd=xb-xa;if(wd<18){xa=Math.max(x(nf),(xa+xb)/2-9);wd=18;}
+      var xa=x(Math.max(nf,p.s-(a==="heat"?indHeatLead(plan,p.s):0))),xb=x(Math.min(n-1,p.e+1)),wd=xb-xa;if(wd<18){xa=Math.max(x(nf),(xa+xb)/2-9);wd=18;}
       s+="<rect x='"+xa.toFixed(1)+"' y='4' width='"+wd.toFixed(1)+"' height='16' rx='5' fill='"+A.c+"' opacity='0.92'/><text x='"+(xa+wd/2).toFixed(1)+"' y='15.5' class='ind-strip' text-anchor='middle'>"+A.e+(wd>=74?" "+A.n:"")+"</text>";});});
   // what was on, from the switches recorded
   var t0p=Math.max(now-PAST*3600000,indTracked(room)||Infinity),ps=t0p<now?indSegs(room,t0p,now):null;
@@ -1102,7 +1152,7 @@ function indRightNow(room){
   var ask=ks.filter(function(k){return on[k].ask;}).map(function(k){var K=IND_KIND[k];
     return"<div class='ind-ask'>Is the "+indKindName(room,k).toLowerCase()+" still "+K.on.toLowerCase()+"? It’s been "+K.on.toLowerCase()+" since "+indClock(on[k].since)+"."
       +"<div class='ind-chips'><button onclick='indStill(\""+k+"\",true)'>Yes, still "+K.on.toLowerCase()+"</button><button onclick='indStill(\""+k+"\",false)'>No</button></div></div>";}).join("");
-  return"<div class='ind-sec'>Right now</div><div class='ind-sws'>"+btns+"</div>"+ask+indSetRow(room,on,tap)+(tap?indTapPanel(room,tap):"");
+  return"<div class='ind-sec'>Right now</div><div class='ind-sws'>"+btns+"</div>"+ask+indFireRow(room,on)+indSetRow(room,on,tap)+(tap?indTapPanel(room,tap):"");
 }
 // Change the setting while it's running, such as turning it down for bed. Shown for as long as it's on.
 function indCanSet(room,k,x){return!!(x&&x.on&&x.ev&&(k==="cool"||k==="heat"&&!indBurns(x.ev.dev||indHeaters(room)[0])));}
@@ -1138,13 +1188,14 @@ function indTapAgain(k){
 function indTapEv(room,tap){return(room.events||[]).filter(function(e){return e.id===tap.id&&!e.del;})[0]||null;}
 function indTapPanel(room,tap){
   var e=indTapEv(room,tap);if(!e)return"";
-  var K=IND_KIND[e.k],hs=indHeaters(room),word=(e.on?K.on:K.off).toLowerCase(),nm=indKindName(room,e.k),nx=indNow(room)[e.k].next;
+  var K=IND_KIND[e.k],hs=indHeaters(room),word=(e.on?K.on:K.off).toLowerCase(),nm=e.load?(e.load==="big"?"Overnight load":"Wood added"):indKindName(room,e.k),nx=indNow(room)[e.k].next;
   var mins=Math.round((e.m0-e.t)/60000),chip=function(m,l){return"<button class='"+(!e.u&&mins===m?"on":"")+"' onclick='indTapAgo("+m+")'>"+l+"</button>";};
   var ago=!tap.re||Date.now()-e.m0<90*60000;
-  var h="<div class='ind-tap'><div class='ind-tap-h'><b>"+K.e+" "+nm+" "+word+(e.u?"":" "+(Date.now()-e.t<90000?"now":"from "+indClock(e.t)))+"</b><button class='ind-x' onclick='indTapDone()'>Done</button></div>"
+  var h="<div class='ind-tap'><div class='ind-tap-h'><b>"+(e.load?"🪵 "+nm:K.e+" "+nm+" "+word)+(e.u?"":" "+(Date.now()-e.t<90000?"now":(e.load?"at ":"from ")+indClock(e.t)))+"</b><button class='ind-x' onclick='indTapDone()'>Done</button></div>"
     +"<div class='ind-hint'>"+(e.u?"When did it go "+word+"? Leave it if you’re not sure.":"When was that?")+"</div><div class='ind-chips'>"+(ago?chip(0,tap.re?"When I tapped":"Now")+chip(15,"15 min "+(tap.re?"before":"ago"))+chip(30,"30 min "+(tap.re?"before":"ago"))+chip(60,"1 hour "+(tap.re?"before":"ago")):"")
     +"</div><div class='ind-row'><label for='ind-at'>Or choose</label><input type='datetime-local' id='ind-at' value='"+(e.u?"":indLocal(e.t))+"' max='"+indLocal(Date.now())+"' onchange='indTapAt(this.value)'/></div>";
-  if(e.k==="heat"&&e.on&&hs.length>1)h+="<div class='ind-row'><label for='ind-tdev'>Which heating?</label>"+indDevSel(hs,e.dev||hs[0],"id='ind-tdev' onchange='indTapDev(this.value)'")+"</div>";
+  if(e.load)h+="<div class='ind-chips'><button class='"+(e.load==="norm"?"on":"")+"' onclick='indTapLoad(false)'>Normal load</button><button class='"+(e.load==="big"?"on":"")+"' onclick='indTapLoad(true)'>Overnight load</button></div>";
+  else if(e.k==="heat"&&e.on&&hs.length>1)h+="<div class='ind-row'><label for='ind-tdev'>Which heating?</label>"+indDevSel(hs,e.dev||hs[0],"id='ind-tdev' onchange='indTapDev(this.value)'")+"</div>";
   if(e.k!=="window"&&!(e.k==="heat"&&indBurns(e.dev||hs[0])))h+="<div class='ind-row'><label for='ind-tm'>Timer: goes "+(e.on?"off":"on")+" at</label><input type='time' id='ind-tm' value='"+(nx?indLocal(nx.t).slice(11):"")+"' onchange='indTapTimer(this.value)'/></div>";
   h+="<div class='ind-row'><label for='ind-qt'>Room temperature now?</label><input type='number' id='ind-qt' step='0.1' inputmode='decimal' placeholder='optional'/><span class='unit'>"+unitSym()+"</span><button class='btn btn-p ind-qb' onclick='indLog(\"ind-qt\")'>Save</button></div>";
   h+="<div class='ind-chips'>"+(e.k==="window"&&indLoad().filter(function(r){return r.win;}).length>1?"<button onclick='indTapAll()'>Same in all rooms</button>":"")+(tap.re?"":"<button onclick='indTapUndo()'>Undo</button>")+"</div></div>";
@@ -1218,7 +1269,7 @@ function indTapAll(){
 // The answer to "Is it still on?"
 function indStill(k,yes){
   var room=indRoom(indSelId()),x=room&&indNow(room)[k];if(!x||!x.on)return;
-  var g="g"+Date.now().toString(36),ev=yes?indEvNew(k,true,Date.now(),g,{set:x.ev.set,dev:x.ev.dev}):indEvNew(k,false,Date.now(),g,{u:1});
+  var g="g"+Date.now().toString(36),ev=yes?indEvNew(k,true,Date.now(),g,{set:x.ev.set,dev:x.ev.dev,load:k==="heat"&&indBurns(x.ev.dev)?"norm":null,guess:k==="heat"&&indBurns(x.ev.dev)?1:null}):indEvNew(k,false,Date.now(),g,{u:1});
   room.events.push(ev);indPutEv(room);window._indTap=yes?null:{room:room.id,id:ev.id,g:g};indRender();
 }
 function indModelText(room,m,home,r){
@@ -1263,7 +1314,7 @@ function indHistory(id){
     +R.map(function(x){return"<tr><td>"+new Date(x.t).toLocaleString("en-AU",{weekday:"short",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})+"</td><td>"+indDeg1(x.tin)+(x.rh!=null?"<br><small>"+x.rh+"%</small>":"")+"</td><td>"+(x.out!=null?indDeg(x.out):"—")+"</td><td>"+(x.st==="heat"&&hs.length>1&&!x.trk?indDevSel(hs,hs.indexOf(x.dev)>=0?x.dev:"","aria-label='Which heating' style='max-width:120px' onchange='indSetDev(\""+id+"\","+x.t+",this.value)'"):IND_ST[x.st])+"</td><td><button class='star-item-del' aria-label='Delete reading' onclick='indDelReading(\""+id+"\","+x.t+")'>&#10005;</button></td></tr>";}).join("")
     +"</tbody></table>"
     +(E.length?"<div class='ind-sec'>Windows, aircon and heating</div><div class='ind-hint'>Change a time if it isn’t right.</div><table class='ind-hist'><tbody>"
-      +E.map(function(e){var K=IND_KIND[e.k];return"<tr><td>"+K.e+" "+(e.k==="heat"&&e.dev?IND_DEVN[e.dev]:indKindName(room,e.k))+" "+(e.on?K.on:K.off).toLowerCase()+(e.set!=null?", "+indDeg(e.set):"")+(e.u?"<br><small>time not known</small>":e.t>Date.now()?"<br><small>timer</small>":"")+"</td><td><input type='datetime-local' class='ind-et' aria-label='When' value='"+indLocal(e.t)+"' onchange='indEvAt(\""+id+"\",\""+e.id+"\",this.value)'/></td><td><button class='share-btn' style='padding:2px 8px' aria-label='Delete' onclick='indEvDel(\""+id+"\",\""+e.id+"\")'>✕</button></td></tr>";}).join("")+"</tbody></table>":"")
+      +E.map(function(e){var K=IND_KIND[e.k];return"<tr><td>"+(e.load?"🪵 "+(e.load==="big"?"Overnight load":"Wood added"):K.e+" "+(e.k==="heat"&&e.dev?IND_DEVN[e.dev]:indKindName(room,e.k))+" "+(e.on?K.on:K.off).toLowerCase())+(e.set!=null?", "+indDeg(e.set):"")+(e.u?"<br><small>time not known</small>":e.t>Date.now()?"<br><small>timer</small>":"")+"</td><td><input type='datetime-local' class='ind-et' aria-label='When' value='"+indLocal(e.t)+"' onchange='indEvAt(\""+id+"\",\""+e.id+"\",this.value)'/></td><td><button class='share-btn' style='padding:2px 8px' aria-label='Delete' onclick='indEvDel(\""+id+"\",\""+e.id+"\")'>✕</button></td></tr>";}).join("")+"</tbody></table>":"")
     +"<div class='ind-actions'><button class='share-btn' onclick='indRender()'>← Back</button></div></div>";
 }
 function indEvAt(id,ev,v){
@@ -1295,6 +1346,10 @@ function indEdit(id){
     +"<div class='ind-row'><label for='ind-face'>Main windows face</label><select id='ind-face'>"+Object.keys(IND_FACE).map(function(k){return"<option value='"+k+"'"+(indFace(room)===k?" selected":"")+">"+IND_FACE[k]+"</option>";}).join("")+"</select></div>"
     +"<label class='ind-eq'><input type='checkbox' id='ind-win'"+(room.win?" checked":"")+"/>Windows can be opened</label>"
     +"<div class='ind-sec'>Heating and cooling</div>"+eq
+    +"<div id='ind-fire'><div class='ind-hint' style='margin:8px 0 6px'><b>Only suggest lighting the fire when both are true.</b> Leave one blank for no limit.</div>"
+    +"<div class='ind-row'><label for='ind-firemax'>The day’s high is under</label><input type='number' id='ind-firemax' step='1' placeholder='—' value='"+(indFireLim(room,"fireMax")!=null?dv(indFireLim(room,"fireMax")):"")+"'/><span class='unit'>"+u+"</span></div>"
+    +"<div class='ind-row'><label for='ind-firein'>The room would drop under</label><input type='number' id='ind-firein' step='1' placeholder='—' value='"+(indFireLim(room,"fireIn")!=null?dv(indFireLim(room,"fireIn")):"")+"'/><span class='unit'>"+u+"</span></div>"
+    +[["from","Light it no earlier than"],["warm","Have the room warm by"],["ask","Decide about overnight from"]].map(function(x){return"<div class='ind-row'><label for='ind-ft-"+x[0]+"'>"+x[1]+"</label><input type='time' id='ind-ft-"+x[0]+"' value='"+indHHMM(indFireT(room,x[0]))+"'/></div>";}).join("")+"</div>"
     +"<div id='ind-sets'>"
     +"<div class='ind-row' data-need='cool'><label for='ind-acset'>Aircon usually set to, cooling</label><input type='number' id='ind-acset' step='1' placeholder='—' value='"+(room.acSet!=null?dv(room.acSet):"")+"'/><span class='unit'>"+u+"</span></div>"
     +"<div class='ind-row' data-need='heat'><label for='ind-heatset'>Usually set to, heating</label><input type='number' id='ind-heatset' step='1' placeholder='—' value='"+(room.heatSet!=null?dv(room.heatSet):"")+"'/><span class='unit'>"+u+"</span></div>"
@@ -1327,6 +1382,7 @@ function indEqSub(){
   var cool=ck("rcac")||ck("portable"),heat=ck("rcac")||ck("portableHeat");
   document.querySelectorAll("#ind-sets [data-need]").forEach(function(r){r.style.display=(r.getAttribute("data-need")==="cool"?cool:heat)?"":"none";});
   var sets=document.getElementById("ind-sets");if(sets)sets.style.display=cool||heat?"":"none";
+  var fb=document.getElementById("ind-fire");if(fb)fb.style.display=ck("wood")||ck("fire")?"":"none";
   var sl=document.getElementById("ind-sleep-on"),nb=document.getElementById("ind-nights-box");if(nb&&sl)nb.style.display=sl.checked?"":"none";
 }
 function indTypeChange(){
@@ -1353,6 +1409,7 @@ function indSaveRoom(isNew){
   var opt=function(id){var v=g(id)&&g(id).value!==""?parseFloat(g(id).value):NaN;return isNaN(v)?null:Math.round((useFahrenheit?fromDisp(v):v)*2)/2;};
   var cool=indHas(room,"rcac")||indHas(room,"portable"),heat=indHas(room,"rcac")||indHas(room,"portableHeat");
   room.acSet=cool?opt("ind-acset"):null;room.heatSet=heat?opt("ind-heatset"):null;
+  if(indHas(room,"wood")||indHas(room,"fire")){room.fireMax=opt("ind-firemax");room.fireIn=opt("ind-firein");["from","warm","ask"].forEach(function(k){var v=/^(\d\d):(\d\d)/.exec(g("ind-ft-"+k).value||"");if(v)room["fire_"+k]=+v[1]*60+ +v[2];});}
   if(room.acSet!=null&&(room.acSet<14||room.acSet>32)){showToast("That aircon setting looks wrong");return;}
   if(room.heatSet!=null&&(room.heatSet<10||room.heatSet>30)){showToast("That heating setting looks wrong");return;}
   var tm=function(id){var v=(g(id)&&g(id).value)||"";var mm=/^(\d\d):(\d\d)/.exec(v);return mm?+mm[1]*60+ +mm[2]:null;};
