@@ -71,11 +71,6 @@ function warnMem(k){try{var o=JSON.parse(localStorage.getItem(k)||"null");return
 function warnArea(){
   var key=warnKey(),mem=warnMem(WARN_MEM);
   if(!_warnHere[key]&&mem&&mem.p[key])_warnHere[key]=mem.p[key];
-  // A phone's location shifts a little each time: a spot worked out within 300 m of here will do, without the big file
-  if(!_warnHere[key]&&mem){
-    var ll=key.split(",").map(Number),bd=0.3;
-    Object.keys(mem.p).forEach(function(k){var q=k.split(","),d=haversineKm(ll[0],ll[1],+q[0],+q[1]);if(d<=bd){bd=d;_warnHere[key]=mem.p[k];}});
-  }
   if(_warnHere[key])return Promise.resolve(_warnHere[key]);
   return(_warnMap?Promise.resolve(_warnMap):fetchJSONTimeout(WARN_MAP,60000)).then(function(m){
     if(!m||!m.a||!Object.keys(m.a).length)throw new Error("areas");
@@ -116,8 +111,7 @@ function warnLoad(fc,force){
     else w.tries=0;
     w.busy=false;
     if(typeof reRenderLive==="function"&&window._FC)reRenderLive();
-    // Only if the list is open now: closing a pop-up leaves its contents behind
-    if(warnListOpen())showWarnings(true);
+    if(document.getElementById("warn-list"))showWarnings();
   });
 }
 // null: not known (still checking, or it couldn't check)
@@ -278,11 +272,9 @@ function warnPop(title,html){
   document.getElementById("pop-body").scrollTop=0;
 }
 function warnCredit(){return"<div class='wn-foot'>"+(warnSrc(window._FC)||WARN_SRC.au).credit+"</div>";}
-function warnListOpen(){var o=document.getElementById("pop-ov");return!!(o&&o.classList.contains("open")&&document.getElementById("warn-list"));}
-// again: redrawing the open list after a check, not a tap. Only a tap starts another check.
-function showWarnings(again){
+function showWarnings(){
   var src=warnSrc(window._FC)||WARN_SRC.au,n=warnNow(),w=_warn,h="<div id='warn-list'>";
-  if(!again&&(w.err||w.part)&&!w.busy&&!w.more&&Date.now()-w.at>3000)warnLoad(window._FC,true);
+  if((w.err||w.part)&&!w.busy&&!w.more&&Date.now()-w.at>3000)warnLoad(window._FC,true);
   if(!n)h+="<div class='wn-none'>"+(w.err&&!w.busy&&!w.more?"<b>Couldn’t check for warnings.</b> That doesn’t mean there aren’t any: look on the <a href='"+src.link+"' target='_blank' rel='noopener'>"+src.page+"</a>.<div class='wn-chk'>"+warnEsc(w.why||"")+"</div>":"Checking with "+src.who+"…")+"</div>";
   else{
     window._warnOn=n.on;

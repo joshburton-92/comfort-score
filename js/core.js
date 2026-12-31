@@ -319,6 +319,7 @@ function setUnit(unit){
   document.getElementById("unit-temp").textContent=unitSym();
   document.getElementById("unit-dp").textContent=unitSym();
   if(window._LW)renderChips(window._LW.temp,window._LW.effDP,window._LW.rh,window._LW.wind);
+  wearPrefsRender();setSums();
   reRenderAll();
   initTempPrefs();
   initSleepPrefs();
@@ -382,7 +383,7 @@ function applyTheme(){
 function setTheme(t){
   THEME=t==="light"||t==="dark"?t:"auto";
   try{localStorage.setItem("comfort_theme",THEME);}catch(e){}
-  applyTheme();
+  applyTheme();setSums();
   reRenderAll();   // forecast tiles pick their tint colours in code
 }
 function initTheme(){
@@ -709,9 +710,9 @@ function showHowItWorks(){
     +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Tropical cyclones 🌀</div>"
     +"<div style='margin-bottom:12px'>Current tropical cyclones (hurricanes and typhoons) come from GDACS, the United Nations and European Commission’s Global Disaster Alert and Coordination System. When a cyclone’s centre is within 1,000 km and this place lies inside its modelled wind zone (60, 90 or 120 km/h along its track), the alert strip shows the cyclone and the winds possible; otherwise a quiet note shows it nearby. GDACS’s Green, Orange and Red alerts rate the cyclone’s overall humanitarian impact, not the conditions at this place. The wind zone can include where the storm has already been, so always check the official forecast track and warnings.</div>"
     +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Rain 🌧️</div>"
-    +"<div style='margin-bottom:12px'>Optional and off by default — switch it on with “Rain lowers my score” in Settings \u2699\uFE0F, under Preferences. Rain counts from 0.2 mm in an hour, taking off about 2 points for a light shower, 7 for steady rain (1 mm) and 15 for heavy rain (4 mm or more). Below the temperature where you start to feel cold it counts for more, and wind adds to it, up to 38 points in cold, windy rain; warm rain above your heat threshold counts half. Forecast scores use each hour’s forecast rainfall. The climate averages in Climate Explorer are scored dry.</div>"
-    +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Clothing recommendation</div>"
-    +"<div style='margin-bottom:12px'>Layers are calculated from your comfort floor and ceiling, adjusted for wind chill. The outer layer accounts for rain and wind independently — a rain jacket replaces rather than adds to the insulating layer recommendation.</div>"
+    +"<div style='margin-bottom:12px'>Optional and off by default — switch it on with “Rain lowers my score” in Settings \u2699\uFE0F, under Comfort. Rain counts from 0.2 mm in an hour, taking off about 2 points for a light shower, 7 for steady rain (1 mm) and 15 for heavy rain (4 mm or more). Below the temperature where you start to feel cold it counts for more, and wind adds to it, up to 38 points in cold, windy rain; warm rain above your heat threshold counts half. Forecast scores use each hour’s forecast rainfall. The climate averages in Climate Explorer are scored dry.</div>"
+    +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>What to wear 👕</div>"
+    +"<div style='margin-bottom:12px'>Clothes are picked hour by hour from temperature, humidity, wind, rain, snow and UV, against the temperatures where you say you start to feel cold and hot. How you run, how active you are and what you own come from What to wear in Settings \u2699\uFE0F. Choose how long you’ll be out and it covers the whole stretch, with what to take for later.</div>"
     +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Will washing dry?</div>"
     +"<div style='margin-bottom:12px'>A drying index is calculated from vapour pressure deficit, wind, and temperature. This estimates how quickly moisture evaporates from fabric. Forecast slots are scanned to find usable drying windows, accounting for sunset, incoming rain, and overnight freezes.</div>"
     +"<div style='font-size:13px;font-weight:800;color:var(--text-head);margin-bottom:4px'>Where in the world?</div>"

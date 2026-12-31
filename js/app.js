@@ -55,18 +55,21 @@ function calcManual(){
   document.getElementById("manual-result").style.display="block";
   renderScore("manual-score-area","gauge-manual",r,temp,effDP,wind,null,rain);
 }
-function toggleAdv(){document.getElementById("adv-tog").classList.toggle("open");document.getElementById("s-panel").classList.toggle("open");}
-function togglePref(){document.getElementById("pref-tog").classList.toggle("open");document.getElementById("pref-panel").classList.toggle("open");}
 // ── Settings sheet ─────────────────────────────────────────────────────────
-// The cog in the top bar opens Settings: units, theme, Preferences and the advanced calibration.
+// The cog in the top bar opens Settings: every preference, each section folded away.
+// sec: open one section straight away, such as "wear".
 // Esc, the ✕ or a tap outside closes it, and focus goes back to the cog.
 var _setFrom=null;
-function openSettings(){
+function openSettings(sec){
   dismissSetHint();
   _setFrom=document.activeElement;
   document.getElementById("set-ov").classList.add("open");
   if(typeof syncCardRender==="function")syncCardRender();
-  document.getElementById("set-body").scrollTop=0;
+  wearPrefsRender();setSums();
+  var ds=document.querySelectorAll("#set-body details.set-sec");
+  for(var i=0;i<ds.length;i++)ds[i].open=ds[i].id==="ss-"+sec;
+  var sb=document.getElementById("set-body"),to=sec&&document.getElementById("ss-"+sec);
+  sb.scrollTop=0;if(to)sb.scrollTop=to.getBoundingClientRect().top-sb.getBoundingClientRect().top-8;
   var x=document.getElementById("set-x");if(x)x.focus({preventScroll:true});
 }
 function closeSettings(){
@@ -218,12 +221,12 @@ function toggleSliderLock(){
   applySliderLock();
 }
 function applySliderLock(){
-  var btn=document.getElementById("slider-lock-btn");
+  var btns=document.querySelectorAll(".slider-lock-btn");
   var sliders=document.querySelectorAll("#pref-panel input[type=range]");
   for(var i=0;i<sliders.length;i++){
     sliders[i].classList.toggle("locked",slidersLocked);
   }
-  if(btn)btn.textContent=slidersLocked?"\uD83D\uDD12 Locked":"\uD83D\uDD13 Unlocked";
+  for(i=0;i<btns.length;i++)btns[i].textContent=slidersLocked?"\uD83D\uDD12 Locked":"\uD83D\uDD13 Unlocked";
 }
 
 function onTempPref(){

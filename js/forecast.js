@@ -1,4 +1,4 @@
-// Comfort Score · forecast.js — forecast render, washing, clothing, forecast scroll, day narrative
+// Comfort Score · forecast.js — forecast render, washing, forecast scroll, day narrative
 // Loaded by index.html (classic script, deferred, in a fixed order). All names are global.
 // ── Forecast + history ─────────────────────────────────────────────────────
 function renderForecast(fc){
@@ -628,95 +628,6 @@ function washingPop(title,reason,colour){
   document.getElementById("pop-ov").classList.add("open");
 }
 
-// ── Clothing recommendation ────────────────────────────────────────────────
-function whatToWear(temp,wind,wxCode,s,dp){
-  // BOM apparent temperature: Ta + 0.33×e − 0.70×ws − 4.00
-  // e = vapour pressure from dew point, ws = wind in m/s
-  var e=dp!==null&&dp!==undefined?6.105*Math.exp(25.22*(dp-273.16)/dp-5.31*Math.log(dp/273.16)):null;
-  // Simpler: e from dew point in Celsius directly
-  var dpC=dp!==null&&dp!==undefined?dp:temp-10; // fallback if no dp
-  var eVp=6.105*Math.exp(17.27*dpC/(237.7+dpC));
-  var wsMs=wind/3.6; // km/h to m/s
-  var apparentTemp=temp+0.33*eVp-0.70*wsMs-4.00;
-  var layers,layerLabel;
-  if(apparentTemp>=s.thi+3){layers=0;layerLabel="T-shirt 👕";}
-  else if(apparentTemp>=s.tlo){layers=1;layerLabel="Light top or shirt 👔";}
-  else if(apparentTemp>=s.tlo-6){layers=2;layerLabel="Light jacket 🧥";}
-  else if(apparentTemp>=s.tlo-12){layers=3;layerLabel="Warm jacket + layers 🧣";}
-  else{layers=4;layerLabel="Bundle up — multiple layers essential 🧣";}
-  var windProof=wind>s.pwhi*1.5;
-  var isSnow=wxCode!==null&&((wxCode>=71&&wxCode<=77)||(wxCode>=85&&wxCode<=86));
-  var isRain=!isSnow&&wxCode!==null&&wxCode>=51;
-  var extra="";
-      if(isSnow){
-    // Snow: waterproof insulation over everything, boots matter
-    if(layers<=1)layerLabel="Warm jacket + layers 🧣";
-    extra="Waterproof outer layer + warm underlayers — and waterproof boots ❄️";
-  } else if(isRain&&windProof){
-    extra=(layers>=3?"Over your mid layer: ":"")+"Windproof rain jacket ☔";
-    if(layers>=2)layerLabel=layers>=3?"Warm mid layer":"Light top or shirt 👔";
-  } else if(isRain){
-    extra=(layers>=3?"Over your mid layer: ":"")+"Rain jacket ☔";
-    if(layers>=2)layerLabel=layers>=3?"Warm mid layer":"Light top or shirt 👔";
-  } else if(windProof){
-    extra="+ windproof layer 🌬️";
-  }
-  return{layerLabel:layerLabel,extra:extra,apparentTemp:apparentTemp,layers:layers,coldTier:coldTier(temp,wind)};
-}
-function showWearPop(temp,wind,wxCode,dp){
-  var fromTitle=document.getElementById("pop-ttl").textContent;
-  var fromBody=document.getElementById("pop-body").innerHTML;
-  var dpVal=dp!==null&&dp!==undefined?dp:(window._LW?window._LW.effDP:null);
-      var s=gs(),w=whatToWear(temp,wind,wxCode,s,dpVal);
-  var nc=w.layers===0?"#c07020":w.layers===1?"#2a9a60":w.layers<=3?"#2a7fa8":"#5a4aaa";
-  var uvNow=0;
-  if(window._FC&&window._FC.hourly){
-    var uvHrs=window._FC.hourly.uv_index||[],uvTimes=window._FC.hourly.time||[];
-    var nowHr=localHourInTZ(window._FC.timezone);
-    for(var ui=0;ui<uvTimes.length;ui++){if(parseInt(uvTimes[ui].slice(11,13))===nowHr&&uvHrs[ui]!=null){uvNow=uvHrs[ui];break;}}
-  }
-  var uvSunW=uvNow>=3?(uvNow<6?"UV "+Math.round(uvNow)+" \u2014 Sun protection recommended \uD83D\uDD76\uFE0F":uvNow<8?"UV "+Math.round(uvNow)+" \u2014 Sunscreen + hat recommended \uD83E\uDDF4":uvNow<11?"UV "+Math.round(uvNow)+" \u2014 Sunscreen, hat & shade essential \uD83E\uDDF4":"UV "+Math.round(uvNow)+" \u2014 Avoid direct sun \u2620\uFE0F"):null;
-  var hasWindRain=!!(w.extra&&w.extra.indexOf("indproof rain")>-1);
-  var hasRain=!hasWindRain&&!!(w.extra&&w.extra.indexOf("ain jacket")>-1);
-  var tooHot=(dpVal!==null&&temp>35&&dpVal>25)||(temp>45);
-  var justGetWet=dpVal!==null&&dpVal>25&&(hasRain||hasWindRain||!!(w.extra&&w.extra.indexOf("get wet")>-1));
-  if(justGetWet){hasRain=false;hasWindRain=false;}
-  var baseDispLayers=w.layers<=1?0:w.layers-1;
-var dispLayers=(hasRain||hasWindRain)?Math.max(0,baseDispLayers-1):baseDispLayers;
-  var layerWord=dispLayers===1?"layer":"layers";
-  var outerLine=justGetWet?"<div style='font-size:15px;font-weight:700;color:var(--text-muted);margin-top:2px'>Honestly, just get wet \uD83C\uDF27\uFE0F</div>"
-    :hasWindRain?"<div style='font-size:15px;font-weight:700;color:var(--text-muted);margin-top:2px'>+ 1 wind/rainproof jacket</div>"
-    :hasRain?"<div style='font-size:15px;font-weight:700;color:var(--text-muted);margin-top:2px'>+ 1 rain jacket</div>":"";
-  var body="<div class='washing-reason'>"
-        +(tooHot
-      ?"<div style='font-size:22px;font-weight:800;color:"+nc+";margin-bottom:10px'>Little to none</div>"
-      :w.coldTier>=2
-      ?"<div style='font-size:22px;font-weight:800;color:"+nc+";margin-bottom:10px'>Polar conditions \u2014 specialist gear required \uD83E\uDD76</div>"
-      :w.coldTier>=1
-      ?"<div style='font-size:22px;font-weight:800;color:"+nc+";margin-bottom:10px'>Extreme cold \u2014 full coverage essential \uD83E\uDD76</div>"
-      :dispLayers===0
-            ?(hasWindRain?"<div style='font-size:22px;font-weight:800;color:"+nc+";margin-bottom:10px'>Wind/rainproof jacket recommended</div>"
-      :hasRain?"<div style='font-size:22px;font-weight:800;color:"+nc+";margin-bottom:10px'>Rain jacket recommended</div>"
-      :"<div style='font-size:22px;font-weight:800;color:"+nc+";margin-bottom:10px'>No layers required</div>")
-      :"<div style='font-size:42px;font-weight:800;color:"+nc+";line-height:1;margin-bottom:2px'>"+dispLayers+"</div>"
-      +"<div style='font-size:16px;font-weight:700;color:"+nc+";margin-bottom:10px'>"+layerWord+"</div>")
-        +(dispLayers===0&&(hasRain||hasWindRain)?"":outerLine)
-    +"<div style='font-size:12px;color:var(--text-muted);margin-top:12px;padding-top:10px;border-top:1px solid var(--divider)'>"+toDisp(temp).toFixed(1)+unitSym()+" &nbsp;&middot;&nbsp; "+Math.round(wind)+" km/h</div>"
-        +(tooHot||justGetWet||w.coldTier>=1?"":"<div style='font-size:11px;color:var(--text-muted);margin-top:8px;font-style:italic'>\u201CA layer\u201D goes on top of your shirt, dress, or singlet</div>")
-    +(uvSunW?"<div onclick='showUVPop()' style='cursor:pointer;font-size:12px;font-weight:700;color:var(--text-muted);margin-top:8px;padding-top:8px;border-top:1px solid var(--divider)'>\u2600\uFE0F "+uvSunW+" \u203A</div>":"")
-    +"</div>";
-  document.getElementById("pop-ttl").innerHTML="What to wear?";
-  document.getElementById("pop-body").innerHTML=body;
-  document.getElementById("pop-ov").classList.add("open");
-}
-function checkWhatToWear(){
-  if(!window._LW)return;
-  var w=window._LW;
-  document.getElementById("pop-ttl").textContent="";
-  document.getElementById("pop-body").innerHTML="";
-  showWearPop(w.temp,w.wind,w.wxCode||null,w.effDP);
-}
-
 // ── Forecast scroll ────────────────────────────────────────────────────────
 function fc7Scroll(dir){
   var strip=document.getElementById("forecast-strip-7");
@@ -868,17 +779,6 @@ function show7DayHourSlot(idx,di,timeStr){
   annHtml+=hypoPill(t,w,wxCode,precips[idx],"h");
   annHtml+=stormHourPill(fc,idx);
   annHtml+=windHourPill(fc,idx);
-    var ww=whatToWear(t,w,wxCode,s,dp);
-  var hasWindRain=!!(ww.extra&&ww.extra.indexOf("indproof rain")>-1);
-  var hasRain=!hasWindRain&&!!(ww.extra&&ww.extra.indexOf("ain jacket")>-1);
-  var tooHot=(dp!==null&&t>35&&dp>25)||(t>45);
-  var justGetWet=dp!==null&&dp>25&&(hasRain||hasWindRain||!!(ww.extra&&ww.extra.indexOf("get wet")>-1));
-  if(justGetWet){hasRain=false;hasWindRain=false;}
-  var baseDispLayers=ww.layers<=1?0:ww.layers-1;
-var dispLayers=(hasRain||hasWindRain)?Math.max(0,baseDispLayers-1):baseDispLayers;
-  var layerWord=dispLayers===1?"layer":"layers";
-  var wearNc=ww.layers===0?"#c07020":ww.layers<=1?"#2a9a60":ww.layers<=3?"#2a7fa8":"#5a4aaa";
-  var outerLine=justGetWet?"Honestly, just get wet \uD83C\uDF27\uFE0F":hasWindRain?"+ 1 wind/rainproof jacket":hasRain?"+ 1 rain jacket":"";
   var rs3=fcRainSnow(rain2h,fcSnowCm(fc.hourly,idx)+(idx+1<fc.hourly.time.length?fcSnowCm(fc.hourly,idx+1):0)),wet3=[];
   if(rs3.rain>=0.05)wet3.push(rs3.rain.toFixed(1)+"mm");
   if(rs3.snow)wet3.push("\u2744\uFE0F "+rs3.snow.toFixed(1)+"cm");
@@ -887,24 +787,8 @@ var dispLayers=(hasRain||hasWindRain)?Math.max(0,baseDispLayers-1):baseDispLayer
     +"<div style='font-size:15px;font-weight:800;color:"+nc+";margin-bottom:6px'>"+r.score+" \u2014 "+si.label+(r.sleep?" <span style='font-size:12px;color:var(--text-muted)'>\uD83C\uDF19 sleep comfort</span>":"")+"</div>"
     +"<div style='margin-bottom:8px'>\uD83C\uDF21\uFE0F "+toDisp(t).toFixed(1)+unitSym()+" &nbsp;\u00B7&nbsp; \uD83D\uDCA7 DP "+toDisp(dp).toFixed(1)+unitSym()+" &nbsp;\u00B7&nbsp; \uD83D\uDCA8 "+Math.round(w)+" km/h &nbsp;\u00B7&nbsp; "+(rs3.snow&&rs3.rain<0.05?"":"\uD83C\uDF27\uFE0F ")+rainStr+"</div>"
     +(annHtml?"<div style='margin-bottom:10px'>"+annHtml+"</div>":"")
-                +"<div style='border-top:1px solid var(--divider);padding-top:10px'>"
-    +"<div style='font-size:10px;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:6px'>What to wear</div>"
-        +(tooHot
-            ?"<div style='font-size:18px;font-weight:800;color:"+wearNc+"'>No layers required &nbsp;\u00B7&nbsp; <span style='color:var(--text-muted)'>Honestly, it's too hot for any clothes at all.</span></div>"
-      :ww.coldTier>=2
-      ?"<div style='font-size:18px;font-weight:800;color:"+wearNc+"'>Polar conditions \u2014 specialist gear required \uD83E\uDD76</div>"
-      :ww.coldTier>=1
-      ?"<div style='font-size:18px;font-weight:800;color:"+wearNc+"'>Extreme cold \u2014 full coverage essential \uD83E\uDD76</div>"
-            :dispLayers===0
-      ?(hasWindRain?"<div style='font-size:18px;font-weight:800;color:"+wearNc+"'>Wind/rainproof jacket recommended</div>"
-      :hasRain?"<div style='font-size:18px;font-weight:800;color:"+wearNc+"'>Rain jacket recommended</div>"
-      :"<div style='font-size:18px;font-weight:800;color:"+wearNc+"'>No layers required"+(outerLine?" &nbsp;\u00B7&nbsp; <span style='color:var(--text-muted)'>"+outerLine+"</span>":"")+"</div>")
-      :"<div style='display:flex;align-items:baseline;gap:8px'>"
-      +"<div style='font-size:28px;font-weight:800;color:"+wearNc+";line-height:1'>"+dispLayers+"</div>"
-      +"<div style='font-size:14px;font-weight:700;color:"+wearNc+"'>"+layerWord+(outerLine?" &nbsp;\u00B7&nbsp; <span style='color:var(--text-muted)'>"+outerLine+"</span>":"")+"</div></div>")
-    +(tooHot||justGetWet||ww.coldTier>=1?"":"<div style='font-size:11px;color:var(--text-muted);margin-top:8px;font-style:italic'>\u201CA layer\u201D goes on top of your shirt, dress, or singlet</div>")
+    +wearHourBox(idx)
     +(uvSun?"<div onclick='showUVPop(\""+fc.hourly.time[idx].slice(0,10)+"\","+uvVal+",\"h\")' style='cursor:pointer;font-size:12px;font-weight:700;color:var(--text-muted);margin-top:8px;padding-top:8px;border-top:1px solid var(--divider)'>\u2600\uFE0F "+uvSun+" \u203A</div>":"")
-    +"</div>"
     +"<div style='margin-top:12px;padding-top:10px;border-top:1px solid var(--divider);text-align:center;font-size:12px;font-weight:700;color:var(--text-muted);cursor:pointer' onclick='show7DaySlot("+di+")'>← Back</div>"
     +"</div>";
   document.getElementById("pop-ttl").textContent=timeStr||"";
@@ -1284,49 +1168,7 @@ function show7DaySlot(di){
     +"</tr></thead>"
         +"<tbody>"+tblRows+"</tbody>"
     +"</table></div>";
-    // Daytime wear summary (9am–5pm)
-  var gs2=gs();
-  var dayMinL=99,dayMaxL=-1,dayNeedWind=false,dayNeedRain=false,dayJustWet=false;
-  for(var wi=0;wi<slots.length;wi++){
-    var wsl=slots[wi];
-    if(wsl.temp===null||wsl.dp===null||wsl.wind===null)continue;
-    var wlh=parseInt(new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"2-digit",hour12:false}).format(new Date(wsl.utcMs)));
-    if(wlh<9||wlh>17)continue;
-    var ww=whatToWear(wsl.temp,wsl.wind,hcodes[wsl.idx]||null,gs2,wsl.dp);
-                var wwWindRain=!!(ww.extra&&ww.extra.indexOf("indproof rain")>-1);
-    var wwRain=!wwWindRain&&!!(ww.extra&&ww.extra.indexOf("ain jacket")>-1);
-    var wwWet=wsl.dp!==null&&wsl.dp>25&&(wwRain||wwWindRain||!!(ww.extra&&ww.extra.indexOf("get wet")>-1));
-    if(wwWet){wwRain=false;wwWindRain=false;dayJustWet=true;}
-    var wwBase=ww.layers<=1?0:ww.layers-1;
-    var wwDisp=(wwRain||wwWindRain)?Math.max(0,wwBase-1):wwBase;
-    if(wwDisp<dayMinL)dayMinL=wwDisp;
-    if(wwDisp>dayMaxL)dayMaxL=wwDisp;
-    if(wwWindRain)dayNeedWind=true;
-    if(wwRain)dayNeedRain=true;
-  }
-  var wearSection="";
-  if(dayMaxL>=0){
-    // Layer counts exclude the jacket. With no layers needed, the jacket itself is the
-    // headline, so the card never says "No layers required" above a rain jacket.
-    var lyr=function(n){return n+" "+(n===1?"layer":"layers");};
-    var jacket=dayNeedWind?"wind/rainproof jacket":dayNeedRain?"rain jacket":"";
-    var layerRange,outerDesc="";
-    if(dayMaxL===0)layerRange=jacket?narrCap(jacket)+" recommended":"No layers required";
-    else{
-      layerRange=dayMinL===dayMaxL?lyr(dayMaxL):dayMinL===0?"Up to "+lyr(dayMaxL):(dayMinL+"\u2013"+dayMaxL+" layers");
-      if(jacket)outerDesc="+ 1 "+jacket;
-    }
-    if(!jacket&&dayJustWet)outerDesc="Honestly, just get wet \uD83C\uDF27\uFE0F";
-        var wearDetail="<div style='font-size:18px;font-weight:800;color:var(--text);margin-bottom:2px'>"+layerRange+"</div>"
-            +(outerDesc?"<div style='font-size:13px;font-weight:700;color:var(--text-muted)'>"+outerDesc+"</div>":"")
-      +"<div style='font-size:11px;color:var(--text-muted);margin-top:6px'>Tap any hourly row to expand</div>";
-    wearSection="<div style='background:var(--card-inner);border:1px solid var(--card-inner-border);border-radius:10px;padding:8px 10px;margin-bottom:10px'>"
-      +"<div style='cursor:pointer;font-size:10px;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;display:flex;justify-content:space-between;align-items:center' onclick=\"var el=document.getElementById('wd"+di+"');var op=el.style.display!=='none';el.style.display=op?'none':'block';this.querySelector('.wdch').textContent=op?'\u25B8':'\u25BE'\">"
-      +"<span>What to wear \uD83E\uDDE5</span><span class='wdch'>\u25B8</span></div>"
-      +"<div id='wd"+di+"' style='display:none;margin-top:8px'>"
-      +"<div style='font-size:10px;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:6px'>Daytime (9am\u20135pm)</div>"
-      +wearDetail+"</div></div>";
-  }
+  var wearSection=wearDayBox(slots,di);
   var totalDays=window._7dayKeys.length;
     var prevLabel=di>0?(di===1?"Today":new Intl.DateTimeFormat("en-AU",{timeZone:tz,weekday:"short"}).format(new Date(window._7dayData[window._7dayKeys[di-1]][0].utcMs))):"";
   var nextLabel=di<totalDays-1?new Intl.DateTimeFormat("en-AU",{timeZone:tz,weekday:"short"}).format(new Date(window._7dayData[window._7dayKeys[di+1]][0].utcMs)):"";

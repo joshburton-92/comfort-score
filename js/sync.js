@@ -213,7 +213,7 @@ function syncAwayNote(code){
 function syncAgo(t){var s=Math.round((Date.now()-t)/1000);return s<60?"just now":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" h ago":Math.round(s/86400)+" days ago";}
 function syncCardRender(showCode){
   var el=document.getElementById("sync-body");if(!el)return;
-  var c=syncCode();
+  var c=syncCode();if(typeof setSums==="function")setSums();
   if(!c){
     el.innerHTML=syncAwayNote(c)+"<div class='bk-note'>Keep your settings the same on your phone and computer: preferences, liveability, saved places and home, your Weather Underground key, and Indoors rooms and readings. Start on the device whose settings you want to keep, then join from the other with the code it shows.</div>"
       +"<div class='bk-btns'><button class='btn btn-p' onclick='syncStart()'>Start syncing</button><button class='btn' onclick='document.getElementById(\"sync-join\").style.display=\"block\";document.getElementById(\"sync-join-code\").focus()'>Join with a code</button></div>"

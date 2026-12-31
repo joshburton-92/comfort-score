@@ -641,13 +641,6 @@ function livNotch(dim,val){
   }
   return best;
 }
-function toggleLivPref(){
-  var panel=document.getElementById("liv-pref-panel");
-  var tog=document.getElementById("liv-pref-tog");
-  var open=panel.style.display==="none";
-  panel.style.display=open?"block":"none";
-  tog.querySelector("svg path").setAttribute("d",open?"M2 3l4 4 4-3":"M4 2l4 4-4 4");
-}
 // Temperature band labels are built from the band's °C value in the chosen unit
 function livDeg(c){return String(Math.round(toDisp(c))).replace("-","\u2212")+unitSym();}
 function livBandLabel(dim,b,last){
