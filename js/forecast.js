@@ -861,7 +861,7 @@ function show7DayHourSlot(idx,di,timeStr){
   var anns=getAnnotations(t,dp,w,r.score,s,r.iP,r.wP,wxCode);
   var gustExtra=withGust(anns,(fc.hourly.wind_gusts_10m||[])[idx],!!windHourPill(fc,idx));
   var annHtml="";
-  for(var i=0;i<anns.length;i++){annHtml+="<span class='ann "+anns[i].c+"'>"+anns[i].t.replace(" \u2139\uFE0F","")+"</span> ";}
+  for(var i=0;i<anns.length;i++){annHtml+="<span class='ann "+anns[i].c+"'"+(AIR_PILL.test(anns[i].c)?" role='button' tabindex='0' style='cursor:pointer' onclick='showAirPop("+t+","+dp+","+w+",\"h\","+idx+")'":"")+">"+anns[i].t.replace(" \u2139\uFE0F","")+"</span> ";}
   annHtml+=wetBulbPill(t,dp,"h");
   annHtml+=gustExtra;
   annHtml+=coldPill(t,w,"h");

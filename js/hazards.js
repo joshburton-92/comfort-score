@@ -1115,6 +1115,8 @@ function renderScore(areaId,gaugeId,r,temp,effDP,wind,wxCode,rain){
   function annSpan(ann){
     if(areaId==="live-score-area"&&/\bann-wx\b/.test(ann.c))
       return"<span class='ann "+ann.c+" sky-tap' role='button' tabindex='0' onclick='openSky()'>"+ann.t+"<span id='sky-wx-extra'>"+(window._skyWxExtra||"")+"</span></span>";
+    if(areaId==="live-score-area"&&AIR_PILL.test(ann.c))
+      return"<span class='ann "+ann.c+"' role='button' tabindex='0' style='cursor:pointer' onclick='showAirPop()'>"+ann.t+"</span>";
     return ann.url?"<a class='ann "+ann.c+"' href='"+ann.url+"' target='_blank' rel='noopener' style='text-decoration:none'>"+ann.t+"</a>"
       :"<span class='ann "+ann.c+"'>"+ann.t+"</span>";
   }
