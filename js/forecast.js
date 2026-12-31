@@ -279,7 +279,7 @@ function renderWorldBody(){
     }
   }
   function row(c){
-    var nc=SBANDS[bandForScore(c.score)].col.replace("0.92","1");
+    var nc=scoreTx(c.score);
     return "<div class='world-row' onclick='worldLoad("+c.idx+")'>"
       +"<div class='world-score' style='color:"+nc+"'>"+c.score+"</div>"
       +"<div class='world-name'>"+c.name+"</div>"
@@ -637,6 +637,16 @@ function fc7Scroll(dir){
 
 // Tile body: high/low temperature, comfort range with the best hour, rain and peak wind.
 // Daily figures are located by date, never by a fixed offset.
+// Score colours for text: darker on light backgrounds and brighter on dark ones (set in app.css), so yellow stays readable
+function scoreTx(v){return"var(--sc"+bandForScore(v)+")";}
+// The day's weather for its icon. The forecast's daily code is the worst of the whole 24 hours, so an overcast night put a
+// cloud on a sunny day. On a dry day, go by what most of 8am to 6pm looks like instead.
+function fcDayCode(fc,i){
+  var D=fc.daily,c=D.weather_code[i],H=fc.hourly,n=0,grey=0,part=0;
+  if(c==null)return null;if(c>3||!H||!H.weather_code)return c;
+  for(var k=H.time.indexOf(D.time[i]+"T08:00"),j=0;k>=0&&j<11;j++){var h=H.weather_code[k+j];if(h==null)continue;n++;if(h>=3)grey++;else if(h===2)part++;}
+  return!n?c:grey>n/2?3:grey+part>n/2?2:Math.min(c,1);
+}
 function fcTileBody(fc,dateStr,hi,hiCol,hiTime,lo,loCol){
   var d=fc.daily||{},i=d.time?d.time.indexOf(dateStr):-1;
   var g=function(a){return(i>=0&&a&&a[i]!=null)?a[i]:null;};
@@ -682,11 +692,11 @@ function render7Day(fc){
     if(useSlots.length){
       var tmx=-1,tmn=999,tmxS=null,tmnS=null;
       for(var ti=0;ti<useSlots.length;ti++){var ts=useSlots[ti],tr=calc(ts.temp,ts.dp,ts.wind,ts.rain);if(tr.score>tmx){tmx=tr.score;tmxS=ts;}if(tr.score<tmn){tmn=tr.score;tmnS=ts;}}
-      var tmxNc=SBANDS[bandForScore(tmx)].col.replace("0.92","1");
-      var tmnNc=SBANDS[bandForScore(tmn)].col.replace("0.92","1");
+      var tmxNc=scoreTx(tmx);
+      var tmnNc=scoreTx(tmn);
       var tmxTime=new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"numeric",hour12:true}).format(new Date(tmxS.utcMs)).toLowerCase().replace(" ","");
       var tmnTime=new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"numeric",hour12:true}).format(new Date(tmnS.utcMs)).toLowerCase().replace(" ","");
-      var tWxCode=(fc.daily&&fc.daily.weather_code)?fc.daily.weather_code[todayDayIdx]:null;
+      var tWxCode=(fc.daily&&fc.daily.weather_code)?fcDayCode(fc,todayDayIdx):null;
       if(tWxCode===undefined)tWxCode=null;
       var tWst=wxStyle(tWxCode);
       todayHtml="<div class='fc-slot-7' style='"+(tWst.bg?"background:"+tWst.bg+";":"")+"' onclick='show7DaySlot(0)'>"
@@ -706,12 +716,12 @@ function render7Day(fc){
     var tileSlots=awakeD.length?awakeD:slots;
     var maxScore=-1,minScore=999,maxSlot=null,minSlot=null;
     for(var si=0;si<tileSlots.length;si++){var s=tileSlots[si],r=calc(s.temp,s.dp,s.wind,s.rain);if(r.score>maxScore){maxScore=r.score;maxSlot=s;}if(r.score<minScore){minScore=r.score;minSlot=s;}}
-    var maxNc=SBANDS[bandForScore(maxScore)].col.replace("0.92","1");
-    var minNc=SBANDS[bandForScore(minScore)].col.replace("0.92","1");
+    var maxNc=scoreTx(maxScore);
+    var minNc=scoreTx(minScore);
     var dayLabel=new Intl.DateTimeFormat("en-AU",{timeZone:tz,weekday:"short"}).format(new Date(slots[0].utcMs));
     var maxTime=new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"numeric",hour12:true}).format(new Date(maxSlot.utcMs)).toLowerCase().replace(" ","");
     var minTime=new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"numeric",hour12:true}).format(new Date(minSlot.utcMs)).toLowerCase().replace(" ","");
-    var dWxCode=(fc.daily&&fc.daily.weather_code)?fc.daily.weather_code[todayDayIdx+di+1]:null;
+    var dWxCode=(fc.daily&&fc.daily.weather_code)?fcDayCode(fc,todayDayIdx+di+1):null;
     if(dWxCode===undefined)dWxCode=null;
     var dWst=wxStyle(dWxCode);
     html+="<div class='fc-slot-7' style='"+(dWst.bg?"background:"+dWst.bg+";":"")+"' onclick='show7DaySlot("+(di+1)+")'>"
@@ -749,7 +759,7 @@ function sleepTonightLine(fc,dateKey,di){
   var wl=sleepFmt(worst.m).replace(" ","");
   return"<div onclick='show7DayHourSlot("+worst.i+","+di+",\""+wl+"\")' style='cursor:pointer;margin:-2px -4px 6px;padding:7px 9px;border-radius:8px;background:"
     +col.replace("1)","0.12)")+";border:1px solid "+col.replace("1)","0.4)")+"'>"
-    +"<div style='font-size:13.5px;font-weight:800;color:"+col+";display:flex;justify-content:space-between;align-items:center;gap:8px;line-height:1.3'>"
+    +"<div style='font-size:13.5px;font-weight:800;color:"+scoreTx(avg)+";display:flex;justify-content:space-between;align-items:center;gap:8px;line-height:1.3'>"
     +"<span>\uD83C\uDF19 Tonight: sleep comfort "+avg+" \u2014 "+scoreInfo(avg).label+"</span><span style='white-space:nowrap'>\u203A</span></div>"
     +"<div style='font-size:11.5px;font-weight:700;color:var(--text-muted);margin-top:2px'>"+sleepFmt(SLEEP_FROM)+" \u2013 "+sleepFmt(SLEEP_TO)+" \u00B7 "+deg(tHi)+" falling to "+deg(tLo)
     +(worst.s<avg-5?" \u00B7 hardest at "+sleepFmt(worst.m)+" ("+worst.s+")":"")+"</div></div>";
@@ -768,7 +778,7 @@ function show7DayHourSlot(idx,di,timeStr){
   var r=calc(t,dp,w,precips[idx],fcMin(fc.hourly.time[idx])),si=scoreInfo(r.score),s=r.sleep?gsSleep():gs();
   var wxCode=(fc.hourly.weather_code||[])[idx];
   if(wxCode===undefined)wxCode=null;
-  var nc=SBANDS[bandForScore(r.score)].col.replace("0.92","1");
+  var nc=scoreTx(r.score);
   var anns=getAnnotations(t,dp,w,r.score,s,r.iP,r.wP,wxCode);
   var gustExtra=withGust(anns,(fc.hourly.wind_gusts_10m||[])[idx],!!windHourPill(fc,idx));
   var annHtml="";
@@ -974,7 +984,7 @@ function show7DaySlot(di){
     var todayDayIdx7=fc.daily.time?fc.daily.time.indexOf(todayStr7):0;
     if(todayDayIdx7<0)todayDayIdx7=0;
         var dOff=todayDayIdx7+dIdx;
-    var wxDay=dCodes[dOff]!==undefined?dCodes[dOff]:null;
+    var wxDay=dCodes[dOff]!==undefined?fcDayCode(fc,dOff):null;
     var wxInfo=wxDay!==null?wxStyle(wxDay):null;
     var rainSum=dRain[dOff]!=null?dRain[dOff]:null;
     var rainHrs=dRainHrs[dOff]!=null?Math.round(dRainHrs[dOff]):null;
@@ -985,7 +995,7 @@ function show7DaySlot(di){
         var narr=dayNarrative(slots,tz,fc,di===0);
     var condLine;
     if(narr){
-      var nCol=SBANDS[bandForScore(narr.wordScore)].col.replace("0.92","1");
+      var nCol=scoreTx(narr.wordScore);
       condLine="<div style='font-size:13px;color:var(--text);font-weight:700;line-height:1.45;margin-bottom:4px'>"
         +(wxInfo&&wxInfo.emoji?wxInfo.emoji+" ":"")
         +"<span style='font-weight:800;color:"+nCol+"'>"+narr.s1+"</span> "
@@ -1141,7 +1151,7 @@ function show7DaySlot(di){
     if(localHr%2!==0)continue;
     var timeStr=new Intl.DateTimeFormat("en-AU",{timeZone:tz,hour:"numeric",hour12:true}).format(new Date(sl.utcMs)).toLowerCase().replace(" ","");
     var r=calc(sl.temp,sl.dp,sl.wind,sl.rain,fcMin(fc.hourly.time[sl.idx]));
-        var scoreCol=SBANDS[bandForScore(r.score)].col.replace("0.92","1");
+        var scoreCol=scoreTx(r.score);
     var rowBg=SBANDS[bandForScore(r.score)].col.replace("0.92","0.10");
     var rain2h=(hourlyPrecip[sl.idx]||0)+(hourlyPrecip[sl.idx+1]||0);
     var rs2=fcRainSnow(rain2h,fcSnowCm(fc.hourly,sl.idx)+(sl.idx+1<fc.hourly.time.length?fcSnowCm(fc.hourly,sl.idx+1):0));

@@ -47,7 +47,7 @@ function wearPrefsRender(){
     +"<div class='set-row'><label class='set-row-l' for='wear-shorts'>Shorts from<small>The air temperature you’d wear them at</small></label><span class='wear-num'><input type='number' id='wear-shorts' step='1' value='"+Math.round(toDisp(p.shorts))+"' onchange='wearShorts(this)'/>"+unitSym()+"</span></div>"
     +row("Usually I’m","",wearSeg("act",p.act,[["still","Still"],["walk","Walking"],["work","Working hard"]]))
     +row("In the rain","",wearSeg("rain",p.rain,[["any","Either"],["jacket","Jacket"],["umb","Umbrella"]]))
-    +"<div class='set-row'><label class='set-row-l' for='wear-burn'>I burn easily<small>Suggests covering up at a lower UV</small></label><input type='checkbox' class='wear-ck' id='wear-burn'"+(p.burn?" checked":"")+" onchange='wearSet(\"burn\",this.checked)'/></div>"
+    +"<div class='set-row'><label class='set-row-l' for='wear-burn'>I burn easily<small>Suggests long sleeves and long pants when the UV is 3 or more</small></label><input type='checkbox' class='wear-ck' id='wear-burn'"+(p.burn?" checked":"")+" onchange='wearSet(\"burn\",this.checked)'/></div>"
     +"<div class='set-row-l wear-own-h'>Things I wear<small>Turn off anything you don’t own or wouldn’t wear, and it won’t be suggested</small></div><div class='wear-own'>"
     +WEAR_ITEMS.map(function(x){var on=wearOwns(p,x[0]);return"<button type='button' class='liv-map-btn"+(on?" active":"")+"' aria-pressed='"+on+"' onclick='wearSet(\"own\",\""+x[0]+"\")'>"+(on?"✓ ":"")+x[1]+"</button>";}).join("")+"</div>";
   if(typeof setSums==="function")setSums();
@@ -129,7 +129,8 @@ function wearTops(x,n,p,cover){
 function wearLegs(x,n,p,cover){
   if(n>=6)return wearOwns(p,"therm")?"Warm pants over thermals":"Your warmest pants";
   if(n>=4||x.snow)return"Warm long pants";
-  var sh=wearOwns(p,"shorts"),sk=wearOwns(p,"skirt");
+  if(n>=2&&!wearOwns(p,"skirt"))return x.t>=20?"Light long pants":"Long pants";   // long sleeves on top: never with shorts
+  var sh=n<2&&wearOwns(p,"shorts"),sk=wearOwns(p,"skirt");
   if(x.t>=p.shorts&&!cover&&(sh||sk))return sh&&sk?"Shorts, dress or skirt":sh?"Shorts":"Dress or skirt";
   return x.t>=22||cover?"Light, loose long pants":sk&&x.t>=18?"Long pants, dress or skirt":"Long pants";
 }
@@ -170,11 +171,13 @@ function wearPlan(hs,b,ahead,how){
   // The last of the afternoon sun shouldn't dress you for a whole night out: mention it, don't pack for it
   var uvN=0,uvEnd=null;hs.forEach(function(y,i){if(y.uv>=3){uvN++;uvEnd=hs[i+1]||null;}});
   var lastSun=how==="out"&&uv.uv>=3&&uv.uv<6&&uvN<=2&&hs.length>=4&&hs[0].h>=12&&!p.burn;
-  var sunny=uv.uv>=3&&!lastSun,cover=sunny&&(uv.uv>=(p.burn?3:8)),wetNow=x.wet||x.snow;
+  // Sleeves in the sun are for people who say they burn easily, and always with long pants. Everyone else gets sunscreen
+  // advice instead, so an hour and its whole day agree however high the UV peaks.
+  var sunny=uv.uv>=3&&!lastSun,cover=sunny&&p.burn,wetNow=x.wet||x.snow;
   // Warm rain on a muggy day: a raincoat only makes you wet from the inside
   var soak=x.wet&&x.t>=26&&x.dp>=22&&!storm&&x.w<40&&!danger;
   var dress=soak?Object.assign({},x,{wet:false}):x;
-  var tops=wearTops(dress,n,p,cover&&n<=1),legs=wearLegs(dress,n,p,cover&&n<=1&&uv.uv>=(p.burn?6:11)),feet=wearFeet(x,n,p,wetNow||(first&&wetMM>=2));
+  var tops=wearTops(dress,n,p,cover&&n<=1),legs=wearLegs(dress,n,p,cover&&n<=1),feet=wearFeet(x,n,p,wetNow||(first&&wetMM>=2));
   var tooHot=n===0&&(x.t>45||x.t>35&&x.dp>25),names=tops.map(function(o,j){return j?wearA(o.n):o.n;});
   var head=tooHot&&!sunny?"As little as you can get away with":n>=7?"Everything warm you’ve got":wearAnd(names)+(n<=1&&/^(Shorts|Dress)/.test(legs)&&!wetNow&&names.length===1?" with "+legs.charAt(0).toLowerCase()+legs.slice(1):"");
   if(soak)head="T-shirt, and honestly, just get wet 🌧️";
@@ -238,7 +241,7 @@ function wearPlan(hs,b,ahead,how){
   if(sunny){
     o("hat","sun hat");ex.push("sunnies");ex.push("sunscreen");
     var act="showUVPop(\""+uv.iso.slice(0,10)+"\","+(how==="hour"?uv.uv+",\"h\"":"null")+")";
-    notes.push("<button type='button' class='wear-n' onclick='"+act+"'><i>☀️</i><span><b>UV "+Math.round(uv.uv)+(uv===x||how==="hour"?"":" around "+at(uv))+".</b> "+(uv.uv>=11?"Skin burns within minutes. Cover up and stay in the shade.":uv.uv>=8?"Cover your arms and shoulders, and reapply sunscreen every two hours.":p.burn?"You burn easily, so sleeves beat sunscreen alone. Reapply every two hours.":uv.uv>=6?"Hat, SPF 50 and shade when you can.":x.t<18?"It can burn even though it isn’t hot.":"Enough to burn, so sunscreen and a hat.")+" ›</span></button>");
+    notes.push("<button type='button' class='wear-n' onclick='"+act+"'><i>☀️</i><span><b>UV "+Math.round(uv.uv)+(uv===x||how==="hour"?"":" around "+at(uv))+".</b> "+(uv.uv>=11?"Skin burns within minutes. Stay in the shade, and cover your arms and legs if you can’t.":p.burn?"You burn easily, so sleeves beat sunscreen alone. Reapply every two hours.":uv.uv>=8?"SPF 50 on your arms, legs, neck and ears, topped up every two hours. Shade when you can.":uv.uv>=6?"Hat, SPF 50 and shade when you can.":x.t<18?"It can burn even though it isn’t hot.":"Enough to burn, so sunscreen and a hat.")+" ›</span></button>");
   }
   if(lastSun)notes.push("<button type='button' class='wear-n' onclick='showUVPop(\""+uv.iso.slice(0,10)+"\",null)'><i>☀️</i><span><b>UV "+Math.round(uv.uv)+" for now.</b> Sunscreen if you’re heading out straight away"+(uvEnd?". It’s low enough to ignore by "+at(uvEnd):"")+". ›</span></button>");
   var plain=function(e,h){notes.push("<div class='wear-n'><i>"+e+"</i><span>"+h+"</span></div>");};
@@ -256,7 +259,7 @@ function wearPlan(hs,b,ahead,how){
 function wearCol(n){return["var(--wear-hot)","var(--wear-ok)","var(--wear-ok)","var(--wear-cool)","var(--wear-cool)","var(--wear-cool)","var(--wear-cold)","var(--wear-cold)"][n];}
 function wearRows(P){
   var r=function(e,l,v){return v?"<div class='wear-r'><i>"+e+"</i><small>"+l+"</small><b>"+v+"</b></div>":"";};
-  return"<div class='wear-rs'>"+r("👕","Top",P.tops)+r("👖","Legs",P.legs)+r("👟","Feet",P.feet)+r("🧢","Extras",P.ex)+r("🎒","Take",P.take)+"</div>";
+  return"<div class='wear-rs'>"+r("👕","Top",P.tops)+r(/^Shorts/.test(P.legs)?"🩳":/^Dress/.test(P.legs)?"👗":"👖","Legs",P.legs)+r("👟","Feet",P.feet)+r("🧢","Extras",P.ex)+r("🎒","Take",P.take)+"</div>";
 }
 
 // ── The dialog ─────────────────────────────────────────────────────────────

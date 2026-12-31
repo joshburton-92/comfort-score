@@ -192,11 +192,11 @@ function sceneDraw(S){
   if(_sceneRest&&!_sceneRamp)sceneAnims().forEach(function(a){a.pause();});   // new clouds or rain while resting stay still too
   if(!_sceneIdle)sceneWake();
 }
-// The phone's status bar, and what shows if the page is pulled past its end
+// The strip behind the phone's clock: iPhones tint it with the page's background colour, so that matches the top of the sky
 function sceneEdge(){
   var on=sceneOn()&&_sceneKeys.edge,ms=document.querySelectorAll("meta[name=theme-color]");
   for(var i=0;i<ms.length;i++){if(ms[i].dataset.c==null)ms[i].dataset.c=ms[i].content;ms[i].content=on?_sceneKeys.edge[0]:ms[i].dataset.c;}
-  document.documentElement.style.backgroundColor=on?_sceneKeys.edge[1]:"";
+  document.documentElement.style.backgroundColor=on?_sceneKeys.edge[0]:"";
 }
 function sceneUpdate(){
   if(!sceneOn()){var e=document.getElementById("scene");if(e){e.remove();_sceneKeys={};}clearTimeout(_sceneIdle);_sceneIdle=null;_sceneRest=false;sceneEdge();return;}

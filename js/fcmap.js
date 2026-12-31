@@ -222,7 +222,7 @@ function fcMapInfo(day){
   var el2=p.elev!=null?" \u00B7 "+Math.round(p.elev)+" m":"";
   el.innerHTML="<div class='fm-i-t'><div class='fm-i-n'>"+fcMapEsc(p.name+(p.ter?", "+p.ter:""))+"<small>"+el2+"</small></div>"
     +"<div class='fm-i-v'>High "+fcMapT(v.hi)+", low that night "+fcMapT(v.lo)+"</div>"
-    +(v.best!=null?"<div class='fm-i-v'>Best score <b style='color:"+SBANDS[bandForScore(v.best)].col.replace("0.92","1")+"'>"+v.best+"</b> at "+v.at+"</div>":"")+"</div>"
+    +(v.best!=null?"<div class='fm-i-v'>Best score <b style='color:"+scoreTx(v.best)+"'>"+v.best+"</b> at "+v.at+"</div>":"")+"</div>"
     +(p.home?"<div class='fm-i-h'>Tap a place for details</div>":"<button class='fm-load' onclick='fcMapLoad()'>Load this place</button>");
 }
 function fcMapSetDay(i){_fm.day=i;fcMapPaint();}
