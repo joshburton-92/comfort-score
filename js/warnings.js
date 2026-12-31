@@ -71,6 +71,11 @@ function warnMem(k){try{var o=JSON.parse(localStorage.getItem(k)||"null");return
 function warnArea(){
   var key=warnKey(),mem=warnMem(WARN_MEM);
   if(!_warnHere[key]&&mem&&mem.p[key])_warnHere[key]=mem.p[key];
+  // A phone's location shifts a little each time: a spot worked out within 300 m of here will do, without the big file
+  if(!_warnHere[key]&&mem){
+    var ll=key.split(",").map(Number),bd=0.3;
+    Object.keys(mem.p).forEach(function(k){var q=k.split(","),d=haversineKm(ll[0],ll[1],+q[0],+q[1]);if(d<=bd){bd=d;_warnHere[key]=mem.p[k];}});
+  }
   if(_warnHere[key])return Promise.resolve(_warnHere[key]);
   return(_warnMap?Promise.resolve(_warnMap):fetchJSONTimeout(WARN_MAP,60000)).then(function(m){
     if(!m||!m.a||!Object.keys(m.a).length)throw new Error("areas");
@@ -82,11 +87,14 @@ function warnArea(){
 }
 
 // ── Checking ─────────────────────────────────────────────────────────────────
+// Some networks (a workplace, say) block the check altogether. After one round of tries has failed, it stops saying
+// "Checking…" and tries again quietly, less and less often. A tap, or the network changing, tries straight away.
+function warnWait(w){return[WARN_RETRY,5*60000,15*60000,30*60000][Math.min(3,w.fails||0)];}
 function warnLoad(fc,force){
   var src=warnSrc(fc);if(!src||!warnKey())return;
   var w=_warn,key=warnKey(),age=Date.now()-w.at;
   if(w.busy&&w.key===key)return;
-  if(!force&&w.key===key&&age<(w.err?WARN_RETRY:src.fresh||WARN_FRESH))return;
+  if(!force&&w.key===key&&age<(w.err?warnWait(w):src.fresh||WARN_FRESH))return;
   if(w.key!==key){w.tries=0;clearTimeout(w.tm);if(src.get)w.list=null;}       // another country’s list is for one place only
   w.busy=true;w.key=key;
   var list=src.get?src.get(key).then(function(a){return{ok:true,checked:Date.now(),warnings:a};}):age<WARN_FRESH&&w.list&&!w.err&&!force?Promise.resolve(null):warnFetch("",40000).then(function(t){try{return JSON.parse(t);}catch(e){throw new Error("the reply wasn’t a list of warnings");}});
@@ -100,18 +108,19 @@ function warnLoad(fc,force){
       w.list=d.warnings;w.checked=d.checked;w.stale=!!d.stale;w.part=!!d.partial;w.at=Date.now();
       if(!w.part&&!src.get)try{localStorage.setItem(WARN_LAST,JSON.stringify({v:WARN_MAP,at:d.checked,w:d.warnings}));}catch(e){}
     }
-    w.err=false;w.why="";
+    w.err=false;w.why="";w.fails=0;
   }).catch(function(x){if(w.key===key){w.err=true;w.at=Date.now();w.why=(x&&x.part||"The check")+" couldn’t be loaded ("+(x&&x.e?(x.e.name==="AbortError"?"it took too long":x.e.message||x.e):x&&x.message||"unknown reason")+").";}})
   .then(function(){
     if(w.key!==key)return;
     // Not all there yet: try again by itself a few times before saying it couldn't check
     var again=w.err||w.part||w.stale,wait=w.part&&!w.err?1500:[4000,10000,20000][w.tries||0];
-    w.more=again&&(w.tries||0)<(w.part&&!w.err?8:3);
+    w.more=again&&!(w.err&&w.fails)&&(w.tries||0)<(w.part&&!w.err?8:3);
+    if(w.err&&!w.more)w.fails=(w.fails||0)+1;
     if(w.more){w.tries=(w.tries||0)+1;clearTimeout(w.tm);w.tm=setTimeout(function(){if(_warn===w&&w.key===key&&window._FC)warnLoad(window._FC,true);},wait);}
     else w.tries=0;
     w.busy=false;
-    if(typeof reRenderLive==="function"&&window._FC)reRenderLive();
-    if(document.getElementById("warn-list"))showWarnings();
+    if(typeof reRenderLive==="function"&&window._FC&&warnBoxHTML()!==w.box)reRenderLive();       // only when there's something new to show
+    if(warnListOpen())showWarnings(true);
   });
 }
 // null: not known (still checking, or it couldn't check)
@@ -239,7 +248,8 @@ function warnWhen(t){
 function warnEsc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c];});}
 
 // ── The box at the top of the main card ──────────────────────────────────────
-function warnBox(){
+function warnBox(){return _warn.box=warnBoxHTML();}
+function warnBoxHTML(){
   var src=warnSrc(window._FC);if(!src)return"";
   var n=warnNow(),w=_warn,btn=function(cls,inner){return"<button type='button' class='wn "+cls+"' onclick='showWarnings()'>"+inner+"</button>";};
   if(!n)return w.err&&!w.more?btn("err","Couldn’t check for official warnings ›"):btn("ok","Checking for official warnings…");
@@ -265,16 +275,25 @@ function warnBox(){
 }
 
 // ── The list, and one warning in full ────────────────────────────────────────
-function warnPop(title,html){
+// keep: redraw what's already open, where it's scrolled to. Only a tap can open the pop-up, never a check finishing.
+function warnPop(title,html,keep){
+  if(keep){
+    var b=document.getElementById("pop-body"),was=b.scrollTop;
+    if(!warnListOpen()||b._warnHTML===html)return;
+    b.innerHTML="<div class='washing-reason'>"+html+"</div>";b._warnHTML=html;b.scrollTop=was;return;
+  }
   document.getElementById("pop-ttl").textContent=title;
   document.getElementById("pop-body").innerHTML="<div class='washing-reason'>"+html+"</div>";
+  document.getElementById("pop-body")._warnHTML=html;
   document.getElementById("pop-ov").classList.add("open");
   document.getElementById("pop-body").scrollTop=0;
 }
 function warnCredit(){return"<div class='wn-foot'>"+(warnSrc(window._FC)||WARN_SRC.au).credit+"</div>";}
-function showWarnings(){
+function warnListOpen(){var o=document.getElementById("pop-ov");return!!(o&&o.classList.contains("open")&&document.getElementById("warn-list"));}
+// again: redrawing the open list after a check, not a tap. Only a tap starts another check.
+function showWarnings(again){
   var src=warnSrc(window._FC)||WARN_SRC.au,n=warnNow(),w=_warn,h="<div id='warn-list'>";
-  if((w.err||w.part)&&!w.busy&&!w.more&&Date.now()-w.at>3000)warnLoad(window._FC,true);
+  if(!again&&(w.err||w.part)&&!w.busy&&!w.more&&Date.now()-w.at>3000)warnLoad(window._FC,true);
   if(!n)h+="<div class='wn-none'>"+(w.err&&!w.busy&&!w.more?"<b>Couldn’t check for warnings.</b> That doesn’t mean there aren’t any: look on the <a href='"+src.link+"' target='_blank' rel='noopener'>"+src.page+"</a>.<div class='wn-chk'>"+warnEsc(w.why||"")+"</div>":"Checking with "+src.who+"…")+"</div>";
   else{
     window._warnOn=n.on;
@@ -288,7 +307,7 @@ function showWarnings(){
     if(n.unsure.length)h+="<div class='wn-none'>Also current in "+(src.get?"this country":"your state")+", for areas this app can’t match to a place: "+warnEsc(warnJoin(n.unsure.map(warnName).filter(function(x,i,a){return a.indexOf(x)===i;})))+". <a href='"+src.link+"' target='_blank' rel='noopener'>See the "+(src.get?"official":"Bureau’s")+" page</a>.</div>";
     h+="<div class='wn-chk'>"+(w.err||w.stale?"Last checked ":"Checked ")+warnWhen(w.checked)+"."+(w.err&&w.why?" "+warnEsc(w.why):"")+"</div>";
   }
-  warnPop("Warnings ⚠️",h+warnCredit()+"</div>");
+  warnPop("Warnings ⚠️",h+warnCredit()+"</div>",again===true);
 }
 function warnJoin(a){return a.length>3?a.slice(0,3).join(", ")+" and "+(a.length-3)+" more":a.length>1?a.slice(0,-1).join(", ")+" and "+a[a.length-1]:a[0]||"";}
 function showWarning(i){var o=(window._warnOn||[])[i];if(!o)return showWarnings();warnView(o,null);}
@@ -377,4 +396,5 @@ function warnText(t){
 function warnLink(s){return s.replace(/\b(https?:\/\/[^\s<>()]+|www\.[a-z0-9.-]+\.[a-z]{2,}(?:\/[^\s<>()]*)?)/gi,function(u){var e=/[.,;:]+$/.exec(u),v=e?u.slice(0,-e[0].length):u;return"<a href='"+(/^http/i.test(v)?v:"https://"+v)+"' target='_blank' rel='noopener'>"+v+"</a>"+(e?e[0]:"");});}
 
 setInterval(function(){if(document.visibilityState==="visible"&&window._FC)warnLoad(window._FC);},60000);
+window.addEventListener("online",function(){if(_warn.err&&window._FC){_warn.fails=0;warnLoad(window._FC,true);}});
 document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible"&&window._FC)warnLoad(window._FC);});
