@@ -321,6 +321,7 @@ function setSums(){
   put("comfort","Cold below "+airDeg(s.tlo)+", hot above "+airDeg(s.thi));
   put("sleep",SLEEP_ON?sleepFmt(SLEEP_FROM)+" to "+sleepFmt(SLEEP_TO):"Off");
   put("wear",wearUp(wearSum()));
+  washPrefsRender();put("wash",washSum());
   var lv=function(d){var e=document.getElementById("sl-liv-"+d);return e?+e.value:0;};
   var B=typeof LIV_HEAT_BANDS!=="undefined"?LIV_HEAT_BANDS[lv("heat")]:null,W=typeof LIV_WINTER_BANDS!=="undefined"?LIV_WINTER_BANDS[lv("winter")]:null;
   if(B&&W)put("liv","Summer days "+livBandLabel("heat",B,lv("heat")===LIV_HEAT_BANDS.length-1).toLowerCase().replace(/°[cf]/g,"°")+", winter days "+livBandLabel("winter",W).toLowerCase().replace(/°[cf]/g,"°"));

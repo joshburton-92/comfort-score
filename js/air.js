@@ -5,7 +5,28 @@
 // already fetched. Only the parts that matter at the time are shown.
 var AIR_PILL=/\bann-(bitter|freeze|vcold|cold|chilly|cool|warm|hot|vhot|xhot|steamy|humid|muggy|vdry|dry)\b/;
 var AIR_EFF=0.8;            // an evaporative cooler in good order gets about 80% of the way from the air temperature to the wet bulb
-var AIR_ROOM=21;            // a heated or cooled room, for what outside air does once it's indoors
+var AIR_ROOM=21;            // indoors, for what outside air does once it's in, unless Indoors knows better
+// ── Your own rooms ──
+// At home, the average of the rooms in Indoors, as Indoors works them out from your readings (any in the last week).
+// Worked out in the background, as it needs Indoors' own forecast: plans holds each room's next 36 hours.
+var _airIn={at:0,plans:[]},_airShown=0;
+function airAtHome(){
+  var h=typeof indHome==="function"?indHome():null,a=window._currentLat,b=window._currentLon;
+  return!!(h&&h.home&&a!=null&&haversineKm(+h.lat,+h.lon,+a,+b)<=2);
+}
+function airRooms(){
+  var wk=Date.now()-7*864e5,rs=airAtHome()?indLoad().filter(function(r){return!r.del&&(r.readings||[]).some(function(x){return x.t>wk&&x.tin!=null;});}):[];
+  if(!rs.length){_airIn={at:Date.now(),plans:[]};return Promise.resolve();}
+  return indForecast().then(function(r){
+    var o=[];rs.forEach(function(m){try{var p=indPlan(m,r.fc,r.aq);if(p&&p.hours.length)o.push(p.hours);}catch(e){}});
+    _airIn={at:Date.now(),plans:o};
+  }).catch(function(){});
+}
+// {t, n}: the average, over n rooms, now or at an hour of the forecast. n is 0 when it's only the 21° guess
+function airIndoors(iso){
+  var v=airAtHome()?_airIn.plans.map(function(h){if(!iso)return h[0].R;var x=h.filter(function(z){return z.t===iso;})[0];return x?x.R:null;}).filter(function(x){return x!=null&&isFinite(x);}):[];
+  return v.length?{t:v.reduce(function(a,b){return a+b;},0)/v.length,n:v.length}:{t:AIR_ROOM,n:0};
+}
 function airEs(t){return 6.112*Math.exp(17.62*t/(243.12+t));}                 // saturation vapour pressure, hPa
 function airRH(t,dp){return Math.max(1,Math.min(100,100*airEs(dp)/airEs(t)));}
 function airDeg(c){return String(Math.round(toDisp(c))).replace("-","−")+"°";}
@@ -54,22 +75,30 @@ function airBody(o){
     if(t>=36&&o.w>=15)out.push("The air is hotter than your skin, so wind and fans add heat unless your skin is wet.");
   }
   if(t>=10&&(dp<2||rh<28))out.push("It’s dry enough to bother skin, lips, eyes and noses, especially if you have eczema, asthma or contact lenses.");
-  else if(t<10&&airRH(AIR_ROOM,dp)<30)out.push("Once it’s heated indoors this air is very dry (about "+Math.round(airRH(AIR_ROOM,dp))+"% humidity), which can bother skin, lips, eyes and noses.");
+  else if(t<10&&airRH(o.room.t,dp)<30)out.push("Once it’s warmed up indoors this air is very dry (about "+Math.round(airRH(o.room.t,dp))+"% humidity), which can bother skin, lips, eyes and noses.");
   else if(t<12&&rh>=85&&t>-5)out.push("Clothes that get damp lose a lot of their warmth, so a waterproof layer matters more than usual.");
   if(!out.length)out.push(t<10?"Neither too dry nor too damp, so the cold is all you need to dress for.":"Easy on the body: neither dry enough to irritate nor humid enough to stop sweat drying.");
   return out.join(" ");
 }
 function airHouse(o){
-  var t=o.t,dp=o.dp,s=o.s,ind=Math.round(airRH(AIR_ROOM,dp)),out=[];
+  var t=o.t,dp=o.dp,s=o.s,rm=o.room.t,ind=Math.round(airRH(rm,dp)),out=[],said=false,rooms=o.room.n>1?"your rooms are":o.room.n?"your room is":"the house is";
   if(o.wet&&dp<14)out.push("Opening up still airs the place, but rain can get in.");
-  else if(dp>=16)out.push("Opening up will make the house damper. "+(t>s.thi?"If you’re running an aircon, keep it shut: it dries the air as it cools.":"Keep it shut, or run a dehumidifier if you have one."));
+  else if(dp>=16)out.push("Opening up will make the house damper. "+(t>s.thi?"If you’re running an aircon, keep it shut: it dries the air as it cools.":(airAtHome()&&indLoad().some(function(r){return!r.del&&indHas(r,"dehum");})?"Keep it shut, and run your dehumidifier if it feels damp.":"Keep it shut, or run a dehumidifier if you have one.")));
+  else if(ind>=60&&dp<12){                                            // the house is too cool for the air to dry out as it warms
+    said=true;
+    out.push("Opening up won’t dry the house out much. "+airCap(rooms)+" only about "+airDeg(rm)+(t<rm-1?", so the air doesn’t warm up enough to get drier":"")+": it would still be about "+ind+"% humidity once it’s in.");
+  }
   else if(dp>=12)out.push("Opening up won’t do much to dry the house out.");
   else if(t>s.thi+3)out.push("This air would dry the house out, but it brings the heat in too. Wait until it’s cooler outside.");
   else if(ind<30)out.push("Opening up clears damp quickly, but leave it open too long and the house gets drier than is comfortable.");
-  else out.push("Good air for airing the house: a few minutes with windows open carries damp out.");
-  if(dp<16&&t<s.thi+3)out.push("At "+airDeg(AIR_ROOM)+" indoors it settles at about "+ind+"% humidity"+(ind>=40&&ind<=60?", right in the healthy range.":ind<40?", on the dry side.":", on the damp side."));
+  else if(o.rh>=70){
+    said=true;
+    out.push("Good for airing the house, even at "+Math.round(o.rh)+"% humidity. It’s cool air, so there isn’t much water in it: warmed to "+airDeg(rm)+" indoors, it’s only about "+ind+"%. A few minutes with the windows open will clear out damp from showers, cooking and sleeping.");
+  }
+  else out.push("Good for airing the house. A few minutes with the windows open will clear out damp from showers, cooking and sleeping.");
+  if(!said&&dp<16&&t<s.thi+3)out.push("At "+airDeg(rm)+" indoors it settles at about "+ind+"% humidity"+(ind>=40&&ind<=60?", right in the healthy range.":ind<40?", on the dry side.":", on the damp side."));
   // Single glazing sits roughly 70% of the way from the room's temperature to the outside's
-  var lo=o.back||!o.night?t:Math.min(t,o.night.t),glass=AIR_ROOM-0.7*(AIR_ROOM-lo);
+  var lo=o.back||!o.night?t:Math.min(t,o.night.t),glass=rm-0.7*(rm-lo);
   if(glass<10)out.push((lo<t-2?"Tonight, condensation":"Condensation")+" is likely on single-glazed windows, most of all in bedrooms, kitchens and bathrooms.");
   return out.join(" ");
 }
@@ -142,7 +171,7 @@ function airAQI(fc){
   var i=fcNowIdx(fc),k=i>=0?q.time.indexOf(fc.hourly.time[i]):-1;return k>=0&&q.us_aqi?q.us_aqi[k]||0:0;
 }
 // t, dp, w: the reading. back: "h" when opened from an hour in the forecast, idx its place in the forecast
-function showAirPop(t,dp,w,back,idx){
+function showAirPop(t,dp,w,back,idx,again){
   var fc=window._FC,L=window._LW||{},s=gs();
   if(t==null){t=L.temp;dp=L.effDP;w=L.wind;}
   if(t==null||dp==null||isNaN(t)||isNaN(dp))return;
@@ -150,6 +179,7 @@ function showAirPop(t,dp,w,back,idx){
   var i0=fc&&!back?fcNowIdx(fc):-1,code=back?((fc&&fc.hourly.weather_code)||[])[idx]:L.wxCode,mm=back?((fc&&fc.hourly.precipitation)||[])[idx]:L.rain;
   var o={t:t,dp:dp,w:w||0,s:s,rh:airRH(t,dp),wb:airWB(t,dp),back:back||"",fog:code>=45&&code<=48,wet:code>=51||mm>=0.1,aqi:back?0:airAQI(fc)};
   o.night=i0>=0?airNight(fc,i0):null;
+  o.room=airIndoors(back&&fc?fc.hourly.time[idx]:null);
   var tile=function(l,v,u){return"<div class='air-t'><small>"+l+"</small><b>"+hzDeg(v)+"</b><span>"+u+"</span></div>";};
   var sec=function(e,h,b){return b?"<section class='air-s'><h4>"+e+" "+h+"</h4><p>"+b+"</p></section>":"";};
   var ev=airEvap(o),evap=t>=10?sec("💧","Evaporative cooling: "+ev.head.charAt(0).toLowerCase()+ev.head.slice(1),ev.txt):"";
@@ -164,7 +194,17 @@ function showAirPop(t,dp,w,back,idx){
     +(o.wb>=WB_DANGER?body+fire+evap:t>s.thi?evap+body+fire:fire+body)+house+(t>s.thi||o.wb>=WB_DANGER?"":evap)+next+tn
     +"<div class='air-f'>"+(back?"":"<button type='button' class='air-a' onclick='checkWashing()'>Will washing dry? ›</button> ")
     +"<button type='button' class='air-a' onclick='closePop();learnGo(\""+(t>=25&&dp>=16?"humid-heat":"humidity")+"\")'>"+(t>=25&&dp>=16?"Learn about humid heat":"Learn about humidity and dew point")+" ›</button>"
-    +"<p>Wet bulb is worked out from the temperature and dew point"+(t>=10?". The cooler figure assumes one that gets 80% of the way there; an old or undersized one will do less":"")+". Indoor figures are for a room at "+airDeg(AIR_ROOM)+".</p></div>"
+    +"<p>Wet bulb is worked out from the temperature and dew point"+(t>=10?". The cooler figure assumes one that gets 80% of the way there; an old or undersized one will do less":"")+". "+(o.room.n?"Indoor figures use "+(o.room.n>1?"the average of your "+o.room.n+" rooms":"your room’s temperature")+" from Indoors, about "+airDeg(o.room.t)+".":"Indoor figures assume "+airDeg(AIR_ROOM)+" inside"+(airAtHome()?". Add a reading in Indoors to use your own.":"."))+"</p></div>"
     +(back?"<div class='air-back' onclick='hourBack()'>← Back</div>":"")+"</div>";
   document.getElementById("pop-ov").classList.add("open");
+  // Bring your rooms up to date, then redraw if this is still what's showing and the figure moved
+  if(again!==true){
+    var tok=++_airShown,el=document.querySelector("#pop-body .air");
+    airRooms().then(function(){
+      var n=airIndoors(back&&fc?fc.hourly.time[idx]:null);
+      if(tok!==_airShown||!document.body.contains(el)||!document.getElementById("pop-ov").classList.contains("open"))return;
+      if(n.n===o.room.n&&Math.abs(n.t-o.room.t)<0.3)return;
+      var b=document.getElementById("pop-body"),y=b.scrollTop;showAirPop(t,dp,w,back,idx,true);b.scrollTop=y;
+    });
+  }
 }

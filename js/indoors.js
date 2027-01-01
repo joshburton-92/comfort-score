@@ -27,7 +27,8 @@ var IND_EQ={
   heater:{n:"Electric or gas heater",heat:1,lead:0.5,e:"🔥"},
   wood:{n:"Wood (combustion) heater",heat:1,lead:1.5,e:"🪵"},
   woodFan:{n:"Wood heater has a fan",lead:0,sub:"wood"},
-  fire:{n:"Open fireplace",heat:1,lead:1,e:"🔥"}
+  fire:{n:"Open fireplace",heat:1,lead:1,e:"🔥"},
+  dehum:{n:"Dehumidifier",lead:0,e:"💦"}
 };
 var IND_TYPES={bedroom:"Bedroom",living:"Living area",study:"Study or office",other:"Other room"};
 function indLoad(){try{var r=JSON.parse(localStorage.getItem(IND_KEY)||"[]");return Array.isArray(r)?r:[];}catch(e){return[];}}
@@ -63,9 +64,11 @@ var IND_EVMAX=250,IND_KIND={
   cool:{n:"Aircon",e:"❄️",on:"On",off:"Off",stale:12},
   heat:{n:"Heating",e:"🔥",on:"On",off:"Off",stale:12},
   evap:{n:"Evap cooler",e:"💧",on:"On",off:"Off",stale:12},
-  fan:{n:"Fan",e:"🌀",on:"On",off:"Off",stale:12}};
+  fan:{n:"Fan",e:"🌀",on:"On",off:"Off",stale:12},
+  dehum:{n:"Dehumidifier",e:"💦",on:"On",off:"Off",stale:24},
+  wash:{n:"Washing",e:"🧺",on:"Drying",off:"Put away",stale:36}};
 function indKinds(room){return Object.keys(IND_KIND).filter(function(k){
-  return k==="window"?room.win:k==="cool"?indCanCool(room):k==="heat"?indHeaters(room).length>0:indHas(room,k);});}
+  return k==="window"?room.win:k==="wash"?washIsRoom(room):k==="cool"?indCanCool(room):k==="heat"?indHeaters(room).length>0:indHas(room,k);});}
 function indEvents(room){return(room.events||[]).filter(function(e){return!e.del;}).sort(function(a,b){return a.t-b.t||a.m-b.m;});}
 // Times are known from the first switch recorded; before that, readings say what was on
 function indTracked(room){var e=indEvents(room);return e.length?e[0].t:null;}
@@ -109,6 +112,7 @@ function indReads(room){
     if(x.t<from)return x;
     var st=indStateAt(evs,x.t),k=indMain(st),o={};for(var q in x)o[q]=x[q];
     if(["window","cool","heat","evap"].some(function(w){return indUnsure(evs,w,st[w],x.t);}))k="unsure";
+    o.dh=!!(st.dehum&&st.dehum.on&&x.t-st.dehum.since>3600000);      // a dehumidifier warms the room a little
     var ev=st[k]&&st[k].ev;o.st=k;o.trk=true;o.set=ev?ev.set:undefined;o.dev=ev?ev.dev:undefined;
     if(ev)o.dur=(x.t-st[k].since)/3600000;
     var last=from-1e9,kind=null;
@@ -256,6 +260,7 @@ function indModel(room){
   // (indTherm) rather than the closed-up level, once there are enough others
   var on=R.filter(function(x){return indOnSt(x.st);}),calm=cl.filter(function(x){return !(x.trk?x.calm<4:on.some(function(y){return x.t>y.t&&x.t-y.t<4*3600000;}));});
   if(calm.length>=4)cl=calm;
+  var noDh=cl.filter(function(x){return!x.dh;});if(noDh.length>=4)cl=noDh;
   var face=indFace(room),g0=IND_G0[face];
   var sv=function(x,tau){return face==="shade"||!x.es||!x.es[face]?0:(x.es[face][tau]||0);};
   var m={tau:IND_DEF.tau,b:IND_DEF.b,g:g0,a:IND_DEF.eq20-IND_DEF.b*20,tauW:IND_DEF.tauW,c:IND_DEF.c,n:cl.length,nW:wn.length,rmse:null,learned:false,face:face};
@@ -1101,12 +1106,16 @@ function indRender(msg){
     if(document.getElementById("pop-ttl").textContent.indexOf("Indoors")!==0)return;
     var plan=indPlan(room,r.fc,r.aq);
     if(!plan||!plan.hours.length){body.innerHTML="<div class='washing-reason ind'>"+tabs+"<div class='ind-load'>The forecast doesn’t reach far enough ahead to plan.</div></div>";return;}
-    var m=plan.m,adv=indAdvice(room,plan,r.fc),now=plan.hours[0];
+    var m=plan.m,adv=indAdvice(room,plan,r.fc),now=plan.hours[0],dmp={top:[],low:[]};
+    try{dmp=indDamp(room,plan,r.fc,r.aq);}catch(e){console.warn("damp",e);}
+    if(dmp.top.length+dmp.low.length&&adv.length===1&&adv[0].icon==="✅")adv[0].head=adv[0].head.replace("Nothing needed","No heating or cooling needed");
+    if(adv.some(function(a){return a.head.indexOf("Close the window now")===0;}))dmp.top=dmp.top.filter(function(a){return!a.shut;});
+    adv=dmp.top.concat(adv,dmp.low);
     var startTxt=plan.from==="reading"?(plan.carried?"worked out from your reading "+indAgo(plan.last.t):"measured "+indAgo(plan.last.t)):"estimated";
     var html="<div class='washing-reason ind'>"+tabs
       +(msg?"<div class='ind-msg'>"+msg+"</div>":"")
       +(room.sleep&&room.sleep.on?indNightsChip(room):"")
-      +"<div class='ind-now'><div><div class='ind-now-v'>"+indDeg1(now.R)+"</div><div class='ind-now-s'>"+indEsc(room.name)+" now, "+startTxt+"</div></div>"
+      +"<div class='ind-now'><div><div class='ind-now-v'>"+indDeg1(now.R)+"</div><div class='ind-now-s'>"+indEsc(room.name)+" now, "+startTxt+"</div>"+(dmp.s?dmpLine(dmp.s):"")+"</div>"
       +"<div class='ind-now-o'>"+indDeg1(now.out)+"<span>outside"+(r.src==="wu"?" (station)":r.home.home?"":" here")+"</span></div></div>"
       +indRightNow(room)
       +adv.map(function(a){return"<div class='ind-adv' style='border-color:"+hzRgba(a.col,0.45)+";background:"+hzRgba(a.col,0.08)+"'><div class='ind-adv-h' style='color:"+a.col+"'>"+a.icon+" "+a.head+"</div><div class='ind-adv-b'>"+a.body+"</div></div>";}).join("")
@@ -1130,6 +1139,7 @@ function indLogForm(room){
   var on=indNow(room),had=Object.keys(on).filter(function(k){return on[k].on;}).map(function(k){return IND_KIND[k].n.toLowerCase()+" "+IND_KIND[k].on.toLowerCase();});
   return"<div class='ind-log'><div class='ind-row'><label for='ind-t'>Room temperature</label><input type='number' id='ind-t' step='0.1' inputmode='decimal'/><span class='unit'>"+unitSym()+"</span></div>"
     +"<div class='ind-row'><label for='ind-rh'>Humidity (optional)</label><input type='number' id='ind-rh' step='1' min='1' max='100' inputmode='numeric'/><span class='unit'>%</span></div>"
+    +"<div class='ind-hint'>With the humidity, Indoors can tell when the room’s damp and the best way to dry it.</div>"
     +"<div class='ind-hint'>Saved with: "+(had.length?had.join(", "):"closed up, nothing on")+". If that’s not right, change it in Right now first. A reading when you switch something, and another an hour or so later, teach it the most.</div>"
     +"<button class='btn btn-p' style='width:100%' onclick='indLog()'>Save reading</button></div>";
 }
@@ -1196,9 +1206,10 @@ function indTapPanel(room,tap){
     +"</div><div class='ind-row'><label for='ind-at'>Or choose</label><input type='datetime-local' id='ind-at' value='"+(e.u?"":indLocal(e.t))+"' max='"+indLocal(Date.now())+"' onchange='indTapAt(this.value)'/></div>";
   if(e.load)h+="<div class='ind-chips'><button class='"+(e.load==="norm"?"on":"")+"' onclick='indTapLoad(false)'>Normal load</button><button class='"+(e.load==="big"?"on":"")+"' onclick='indTapLoad(true)'>Overnight load</button></div>";
   else if(e.k==="heat"&&e.on&&hs.length>1)h+="<div class='ind-row'><label for='ind-tdev'>Which heating?</label>"+indDevSel(hs,e.dev||hs[0],"id='ind-tdev' onchange='indTapDev(this.value)'")+"</div>";
-  if(e.k!=="window"&&!(e.k==="heat"&&indBurns(e.dev||hs[0])))h+="<div class='ind-row'><label for='ind-tm'>Timer: goes "+(e.on?"off":"on")+" at</label><input type='time' id='ind-tm' value='"+(nx?indLocal(nx.t).slice(11):"")+"' onchange='indTapTimer(this.value)'/></div>";
+  if(e.k!=="window"&&e.k!=="wash"&&!(e.k==="heat"&&indBurns(e.dev||hs[0])))h+="<div class='ind-row'><label for='ind-tm'>Timer: goes "+(e.on?"off":"on")+" at</label><input type='time' id='ind-tm' value='"+(nx?indLocal(nx.t).slice(11):"")+"' onchange='indTapTimer(this.value)'/></div>";
+  if(e.k==="dehum")h+="<div class='ind-row'><label for='ind-qrh'>Humidity now?</label><input type='number' id='ind-qrh' step='1' min='1' max='100' inputmode='numeric' placeholder='optional'/><span class='unit'>%</span></div>";
   h+="<div class='ind-row'><label for='ind-qt'>Room temperature now?</label><input type='number' id='ind-qt' step='0.1' inputmode='decimal' placeholder='optional'/><span class='unit'>"+unitSym()+"</span><button class='btn btn-p ind-qb' onclick='indLog(\"ind-qt\")'>Save</button></div>";
-  h+="<div class='ind-chips'>"+(e.k==="window"&&indLoad().filter(function(r){return r.win;}).length>1?"<button onclick='indTapAll()'>Same in all rooms</button>":"")+(tap.re?"":"<button onclick='indTapUndo()'>Undo</button>")+"</div></div>";
+  h+="<div class='ind-chips'>"+(e.k==="window"&&indLoad().filter(function(r){return r.win;}).length>1?"<button onclick='indTapAll()'>Same in all rooms</button>":"")+dmpMoveBtn(room,e)+(tap.re?"":"<button onclick='indTapUndo()'>Undo</button>")+"</div></div>";
   return h;
 }
 // Keep the newest switches; ones that were removed go after a month, once every device has heard
@@ -1287,10 +1298,12 @@ function indModelText(room,m,home,r){
 }
 function indLog(from){
   var id=indSelId(),room=indRoom(id);if(!room)return;
-  var tv=parseFloat(document.getElementById(from||"ind-t").value),rh=parseFloat(document.getElementById("ind-rh").value);
+  var q=from==="ind-qt"&&document.getElementById("ind-qrh");
+  var tv=parseFloat(document.getElementById(from||"ind-t").value),rh=parseFloat((q&&q.value?q:document.getElementById("ind-rh")).value);
   if(isNaN(tv)){showToast("Type the room temperature first");return;}
   var tin=useFahrenheit?fromDisp(tv):tv;
   if(tin<-5||tin>50){showToast("That temperature looks wrong");return;}
+  if(!isNaN(rh)&&(rh<1||rh>100)){showToast("Humidity should be between 1 and 100%");return;}
   var on=indNow(room),st=indMain(on),ev=on[st]&&on[st].ev||{},hs=indHeaters(room),dev=st==="heat"?ev.dev||(hs.length===1?hs[0]:undefined):undefined;
   indForecast().then(function(r){
     var T=r.fc.hourly.temperature_2m,i=fcNowIdx(r.fc),e=null,es=null,lat=r.fc.latitude!=null?r.fc.latitude:-35;
@@ -1298,10 +1311,11 @@ function indLog(from){
       e={};IND_TAUS.concat(IND_TAUW).forEach(function(tau){e[tau]=Math.round(indEma(T,i,tau)*100)/100;});
       es={};IND_FACES.forEach(function(f){var S=indSunSeries(r.fc,f,lat);es[f]={};IND_TAUS.forEach(function(tau){es[f][tau]=Math.round(indEma(S,i,tau)*1000)/1000;});});
     }
-    return{e:e,es:es,out:i>=0?T[i]:null};
+    var D=r.fc.hourly.dew_point_2m;
+    return{e:e,es:es,out:i>=0?T[i]:null,od:i>=0&&D&&D[i]!=null?Math.round(D[i]*10)/10:undefined};
   },function(){return{e:null,es:null,out:null};}).then(function(o){
     room=indRoom(id);if(!room)return;
-    room.readings=(room.readings||[]).concat([{t:Date.now(),tin:Math.round(tin*10)/10,rh:isNaN(rh)?null:Math.round(rh),st:st,out:o.out,e:o.e,es:o.es,set:st==="cool"||(st==="heat"&&!indBurns(dev))?(ev.set!=null?ev.set:undefined):undefined,dev:dev}]).slice(-IND_MAX);
+    room.readings=(room.readings||[]).concat([{t:Date.now(),tin:Math.round(tin*10)/10,rh:isNaN(rh)?null:Math.round(rh),od:isNaN(rh)?undefined:o.od,st:st,out:o.out,e:o.e,es:o.es,set:st==="cool"||(st==="heat"&&!indBurns(dev))?(ev.set!=null?ev.set:undefined):undefined,dev:dev}]).slice(-IND_MAX);
     indPut(room);
     indRender(o.e?"Saved. "+(st==="closed"?"Closed-up readings teach it the most.":st==="window"?"Compared with your other readings, this teaches it how fast an open window works.":"Compared with the readings either side, this teaches it how fast the "+(st==="cool"?"aircon cools":st==="evap"?"cooler cools":"heating warms")+" the room."):"Saved, but the forecast wasn’t available, so this one can’t be used for learning.");
   });
@@ -1345,7 +1359,8 @@ function indEdit(id){
     +"<div class='ind-row'><label for='ind-type'>Type</label><select id='ind-type' onchange='indTypeChange()'>"+Object.keys(IND_TYPES).map(function(k){return"<option value='"+k+"'"+(room.type===k?" selected":"")+">"+IND_TYPES[k]+"</option>";}).join("")+"</select></div>"
     +"<div class='ind-row'><label for='ind-face'>Main windows face</label><select id='ind-face'>"+Object.keys(IND_FACE).map(function(k){return"<option value='"+k+"'"+(indFace(room)===k?" selected":"")+">"+IND_FACE[k]+"</option>";}).join("")+"</select></div>"
     +"<label class='ind-eq'><input type='checkbox' id='ind-win'"+(room.win?" checked":"")+"/>Windows can be opened</label>"
-    +"<div class='ind-sec'>Heating and cooling</div>"+eq
+    +"<label class='ind-eq'><input type='checkbox' id='ind-dbl'"+(room.dbl?" checked":"")+"/>Double-glazed windows</label>"
+    +"<div class='ind-sec'>Heating, cooling and drying</div>"+eq
     +"<div id='ind-fire'><div class='ind-hint' style='margin:8px 0 6px'><b>Only suggest lighting the fire when both are true.</b> Leave one blank for no limit.</div>"
     +"<div class='ind-row'><label for='ind-firemax'>The day’s high is under</label><input type='number' id='ind-firemax' step='1' placeholder='—' value='"+(indFireLim(room,"fireMax")!=null?dv(indFireLim(room,"fireMax")):"")+"'/><span class='unit'>"+u+"</span></div>"
     +"<div class='ind-row'><label for='ind-firein'>The room would drop under</label><input type='number' id='ind-firein' step='1' placeholder='—' value='"+(indFireLim(room,"fireIn")!=null?dv(indFireLim(room,"fireIn")):"")+"'/><span class='unit'>"+u+"</span></div>"
@@ -1396,7 +1411,7 @@ function indSaveRoom(isNew){
   var room=window._indEdit;if(!room)return;
   var g=function(id){return document.getElementById(id);},num=function(id){var v=parseFloat(g(id).value);return isNaN(v)?null:Math.round((useFahrenheit?fromDisp(v):v)*2)/2;};
   room.name=(g("ind-name").value||"").trim()||IND_TYPES[g("ind-type").value];
-  room.type=g("ind-type").value;room.win=g("ind-win").checked;room.face=g("ind-face").value;room.eq={};
+  room.type=g("ind-type").value;room.win=g("ind-win").checked;room.dbl=g("ind-dbl").checked;room.face=g("ind-face").value;room.eq={};
   Object.keys(IND_EQ).forEach(function(k){if(IND_EQ[k].pref)room[k]=g("ind-eq-"+k).checked;else if(g("ind-eq-"+k).checked)room.eq[k]=true;});
   var bad=false;
   ["day","sleep"].forEach(function(key){
