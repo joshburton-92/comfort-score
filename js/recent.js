@@ -96,7 +96,7 @@ function recKeep(fc){var p=recPlace(fc);if(p===_recSeen){var o=recOffset();if(o!
 function recPlaceStrip(){var s=document.getElementById("forecast-strip-7"),o=recOffset();if(o==null)return false;s.scrollLeft+=Math.round(o-(_recPos==null?38:_recPos));return true;}
 function recTileHtml(o){
   var st=wxStyle(o.code),f={daily:{time:[o.d],temperature_2m_max:[o.hi],low_after:[o.lo],precipitation_sum:[o.rain],snowfall_sum:[o.snow],wind_speed_10m_max:[o.wind]}};
-  return"<div class='fc-slot-7 fc-past' style='"+(st.bg?"background:"+st.bg+";":"")+"' onclick='showRecDay("+o.n+")'><div class='fc-day'>"+(o.n===1?"Yesterday":recFmt(o.d,{weekday:"short"}))+(st.emoji?" "+st.emoji:"")+"</div>"
+  return"<div class='fc-slot-7 fc-past' style='"+(st.bg?"background:"+st.bg+";":"")+"' onclick='showRecDay("+o.n+")'><div class='fc-day'>"+(o.n===1?"Yesterday":recFmt(o.d,{weekday:"short"}))+(st.emoji?" "+st.emoji:"")+"</div>"+fcDateLine(o.d)
     +fcTileBody(f,o.d,o.best,scoreTx(o.best),o.bestAt,o.worst,scoreTx(o.worst))+"</div>";
 }
 function recDraw(fc){

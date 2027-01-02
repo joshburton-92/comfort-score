@@ -161,6 +161,8 @@ function fcTileBody(fc,dateStr,hi,hiCol,hiTime,lo,loCol){
     +wet.map(function(x){return"<div class='fc-meta'>"+x+"</div>";}).join("")
     +(wx!=null?"<div class='fc-meta'>\uD83D\uDCA8 "+Math.round(wx)+" km/h</div>":"");
 }
+// "2 Jan", under the day's name on its tile
+function fcDateLine(d){return"<div class='fc-date'>"+new Intl.DateTimeFormat("en-AU",{timeZone:"UTC",day:"numeric",month:"short"}).format(new Date(d+"T12:00:00Z"))+"</div>";}
 function render7Day(fc){
   var times=fc.hourly.time,temps=fc.hourly.temperature_2m,dps=fc.hourly.dew_point_2m,winds=fc.hourly.wind_speed_10m,uvs=fc.hourly.uv_index||[],precips=fc.hourly.precipitation||[];
   var tz=fc.timezone,tzOff=getTZOffsetMin(tz);
@@ -198,7 +200,7 @@ function render7Day(fc){
       if(tWxCode===undefined)tWxCode=null;
       var tWst=wxStyle(tWxCode);
       todayHtml="<div class='fc-slot-7' style='"+(tWst.bg?"background:"+tWst.bg+";":"")+"' onclick='show7DaySlot(0)'>"
-        +"<div class='fc-day'>Today"+(tWst.emoji?" "+tWst.emoji:"")+"</div>"
+        +"<div class='fc-day'>Today"+(tWst.emoji?" "+tWst.emoji:"")+"</div>"+fcDateLine(todayStr)
         +fcTileBody(fc,todayStr,tmx,tmxNc,tmxTime,tmn,tmnNc)
         +waveTileTags(fc,todayStr)+wbTileTag(useSlots,true)+wcTileTag(useSlots,true)+hypoTileTag(useSlots,fc.hourly.weather_code,true)+stormTileTag(fc,useSlots,true)+windTileTag(fc,useSlots,true)+"</div>"
         +"<div style='width:2px;background:var(--card-border);border-radius:2px;margin:4px 6px;align-self:stretch'></div>";
@@ -223,7 +225,7 @@ function render7Day(fc){
     if(dWxCode===undefined)dWxCode=null;
     var dWst=wxStyle(dWxCode);
     html+="<div class='fc-slot-7' style='"+(dWst.bg?"background:"+dWst.bg+";":"")+"' onclick='show7DaySlot("+(di+1)+")'>"
-      +"<div class='fc-day'>"+dayLabel+(dWst.emoji?" "+dWst.emoji:"")+"</div>"
+      +"<div class='fc-day'>"+dayLabel+(dWst.emoji?" "+dWst.emoji:"")+"</div>"+fcDateLine(key)
       +fcTileBody(fc,key,maxScore,maxNc,maxTime,minScore,minNc)
       +waveTileTags(fc,key)+wbTileTag(slots,false)+wcTileTag(slots,false)+hypoTileTag(slots,fc.hourly.weather_code,false)+stormTileTag(fc,slots,false)+windTileTag(fc,slots,false)+"</div>";
   }
