@@ -9,9 +9,9 @@
 // Forecast caches and sync's own bookkeeping are never sent.
 // Only real settings are synced. Caches, per-device choices and anything left over from older
 // versions of the app stay on the device, so a big leftover can't block syncing.
-var SYNC_ALLOW=/^(default_loc|wu_api_key|sliders_locked|sleep_(on|from|to|tlo|thi)|pref_(tlo|thi|rain)|liv_prefs(_v3)?|liv_sort|comfort_(unit|theme|stars|settings|onboarded|liv_feature_v1|set_hint)|indoor_rooms|indoor_deleted|sky_bortle|wear_prefs|wash_prefs)$/;
+var SYNC_ALLOW=/^(default_loc|wu_api_key|sliders_locked|sleep_(on|from|to|tlo|thi)|pref_(tlo|thi|rain)|liv_prefs(_v3)?|liv_sort|comfort_(unit|theme|stars|settings|onboarded|liv_feature_v1|set_hint)|indoor_rooms|indoor_deleted|sky_bortle|wear_prefs|wash_prefs|almanac)$/;
 var SYNC_SKIP={test:function(k){return !SYNC_ALLOW.test(k);}};
-var SYNC_MAXV=200000;
+var SYNC_MAXV=400000;        // characters in one setting; the almanac is the big one, at about 20,000 a year
 // The Workers only exist at the main address. A copy of the app opened from another one (a pages.dev address,
 // say) keeps its own separate settings and readings, and syncs through the main address.
 var SYNC_HOME="https://comfortscore.joshburton.au",SYNC_AWAY=location.origin!==SYNC_HOME;
@@ -71,6 +71,18 @@ function syncMergeRooms(newer,older){
     return JSON.stringify(out);
   }catch(e){return newer;}
 }
+// The almanac's saved days, always written in the same order so two copies can be compared
+function almText(o){
+  var out={v:1,p:{}};Object.keys(o.p||{}).sort().forEach(function(k){var d=(o.p[k]||{}).d||{},z={};Object.keys(d).sort().forEach(function(x){z[x]=d[x];});out.p[k]={d:z};});return JSON.stringify(out);
+}
+// Days from both copies are kept. Where both have a day, the station's own readings win, then the newer copy
+function syncMergeAlm(newer,older){
+  try{
+    var A=JSON.parse(newer),B=JSON.parse(older);if(!A||!A.p)return older;if(!B||!B.p)return newer;
+    Object.keys(B.p).forEach(function(k){var a=A.p[k]=A.p[k]||{d:{}},b=(B.p[k]||{}).d||{};Object.keys(b).forEach(function(x){if(!a.d[x]||(b[x][9]||0)>(a.d[x][9]||0))a.d[x]=b[x];});});
+    return almText(A);
+  }catch(e){return newer;}
+}
 // Send changes made here since the last sync, and take any newer ones from the shared copy.
 // Resolves to true when something here changed.
 function syncNow(all){
@@ -103,6 +115,14 @@ function syncNow(all){
           if(merged!==v)again=true;
           if(merged!==local){_syncSet.call(localStorage,k,merged);changed=true;}
           m[k]=again?Date.now():rk.t;
+          continue;
+        }
+        if(k==="almanac"){
+          // Never a reason to reload the page: nothing on screen changes
+          if(!v||local===v){if(rk.t>lt)m[k]=rk.t;continue;}
+          var al=!local?v:rk.t>lt?syncMergeAlm(v,local):syncMergeAlm(local,v);
+          if(al!==local)_syncSet.call(localStorage,k,al);
+          if(al!==v){m[k]=Date.now();again=true;}else m[k]=rk.t;
           continue;
         }
         if(k==="indoor_deleted"&&local&&v&&local!==v){

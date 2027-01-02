@@ -7,6 +7,7 @@ function renderForecast(fc){
   if(typeof warnLoad==="function")warnLoad(fc);        // official warnings (warnings.js)
   render7Day(fc);
   document.getElementById("forecast-wrap").style.display="block";
+  if(typeof recPlaceStrip==="function")recPlaceStrip();
   if(typeof washBtn==="function")washBtn();             // says when to bring washing in (washing.js)
   if(typeof fcMapUpdate==="function")fcMapUpdate();   // the map under the tiles (fcmap.js)
 }
@@ -226,10 +227,12 @@ function render7Day(fc){
       +fcTileBody(fc,key,maxScore,maxNc,maxTime,minScore,minNc)
       +waveTileTags(fc,key)+wbTileTag(slots,false)+wcTileTag(slots,false)+hypoTileTag(slots,fc.hourly.weather_code,false)+stormTileTag(fc,slots,false)+windTileTag(fc,slots,false)+"</div>";
   }
+  if(typeof recKeep==="function")recKeep(fc);
   document.getElementById("forecast-row-7").innerHTML=html;
   window._7dayData=days;
   window._7dayKeys=[todayStr].concat(dateKeys);
   window._7dayTZ=tz;
+  if(typeof recRender==="function")recRender(fc);       // the days before today (recent.js)
   if(window._LW){var lw=window._LW;renderChips(lw.temp,lw.effDP,lw.rh,lw.wind,fc);}
 }
 
@@ -680,7 +683,7 @@ function show7DaySlot(di){
     var prevLabel=di>0?(di===1?"Today":new Intl.DateTimeFormat("en-AU",{timeZone:tz,weekday:"short"}).format(new Date(window._7dayData[window._7dayKeys[di-1]][0].utcMs))):"";
   var nextLabel=di<totalDays-1?new Intl.DateTimeFormat("en-AU",{timeZone:tz,weekday:"short"}).format(new Date(window._7dayData[window._7dayKeys[di+1]][0].utcMs)):"";
   var navHtml="<div style='display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding-top:10px;border-top:1px solid var(--divider)'>"
-    +(di>0?"<span style='font-size:13px;font-weight:800;color:var(--text-sec);cursor:pointer;padding:4px 8px' onclick='show7DaySlot("+(di-1)+")'>← "+prevLabel+"</span>":"<span></span>")
+    +(di>0?"<span style='font-size:13px;font-weight:800;color:var(--text-sec);cursor:pointer;padding:4px 8px' onclick='show7DaySlot("+(di-1)+")'>← "+prevLabel+"</span>":typeof _rec==="object"&&_rec&&_rec.days[0]&&_rec.days[0].n===1?"<span style='font-size:13px;font-weight:800;color:var(--text-sec);cursor:pointer;padding:4px 8px' onclick='showRecDay(1)'>← Yesterday</span>":"<span></span>")
     +(di<totalDays-1?"<span style='font-size:13px;font-weight:800;color:var(--text-sec);cursor:pointer;padding:4px 8px' onclick='show7DaySlot("+(di+1)+")'>"+nextLabel+" →</span>":"<span></span>")
     +"</div>";
     var body="<div class='washing-reason'>"+dailySummary+wearSection+tbl+navHtml+"</div>";
