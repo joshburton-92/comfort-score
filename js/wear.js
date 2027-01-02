@@ -87,14 +87,22 @@ function wearRange(fc,i0,n,live){
   }
   return o;
 }
-// How much clothing an hour calls for, 0 (as little as possible) to 7 (everything). Air temperature, moisture and wind, as
-// the Bureau's apparent temperature weighs them, against your own "I feel cold below" and "hot above". Wind counts up to
-// 22 km/h: past that the answer is something windproof, which wearTops adds, not another jumper.
+// How much clothing an hour calls for, 0 (as little as possible) to 7 (everything). It goes by the air temperature against
+// your own "I feel cold below", shifted by how you run and how active you are: no layer is suggested at or above that.
+// Wind and humidity don't make a mild hour count as colder: wearBreezy puts a light jacket over the T-shirt instead. Below
+// your setting wind is met with something windproof (wearTops), and only under about 12° can it add one step. At the hot end humidity still counts, as it decides how loose and light to go.
 function wearNeed(x,p,s){
-  var a=x.t+0.33*airEs(x.dp)-0.7*Math.min(x.w,22)/3.6-4+p.run*2.5+(p.act==="still"?-1.5:p.act==="work"?4:0),d=a-s.tlo;
+  var a=x.t+0.33*airEs(x.dp)-0.7*Math.min(x.w,22)/3.6-4+p.run*2.5+(p.act==="still"?-1.5:p.act==="work"?4:0),d=wearOver(x,p,s);
   if(coldTier(x.t,x.w)>0)return 7;
-  return a>=s.thi+3?0:d>=0?1:d>=-3?2:d>=-8?3:d>=-13?4:d>=-20?5:d>=-37?6:7;
+  if(d>=0)return a>=s.thi+3?0:1;
+  var n=d>=-1.5?2:d>=-6?3:d>=-11?4:d>=-18?5:d>=-33?6:7;
+  return x.t<12&&n<6&&a-s.tlo<[0,0,-3,-8,-13,-20][n]-2?n+1:n;
 }
+// Degrees above your "I feel cold below", allowing for how you run and what you're doing
+function wearOver(x,p,s){return x.t+p.run*2.5+(p.act==="still"?-1.5:p.act==="work"?4:0)-s.tlo;}
+// Warm enough for a T-shirt, but windy enough to feel cool in one
+function wearBreezy(x,p,s){var d=wearOver(x,p,s);return!x.wet&&!x.snow&&wearNeed(x,p,s)===1&&(x.w>=30?d<4:x.w>=20&&d<3);}
+function wearShell(p){return wearOwns(p,"light")?"light jacket":wearOwns(p,"wind")?"windproof jacket":wearOwns(p,"jumper")?"light jumper":"light layer";}
 
 // ── Clothes ────────────────────────────────────────────────────────────────
 function wearA(n){return/^(your|something|an? |the )/i.test(n)||/s$/.test(n)?n:(/^[aeiou]/i.test(n)?"an ":"a ")+n;}
@@ -112,7 +120,7 @@ function wearWarm(p){return wearOwns(p,"puffer")&&!wearOwns(p,"coat")?"puffer ja
 function wearTops(x,n,p,cover){
   var o=[],mid=wearOwns(p,"jumper")?"jumper":"an extra layer",wind=x.gusty&&!x.wet&&!x.snow;
   if(n===0)o.push({k:"base",n:cover?"loose long sleeves":wearOwns(p,"singlet")?"singlet or loose T-shirt":"loose T-shirt"});
-  else if(n===1)o.push({k:"base",n:cover?"light long sleeves":"T-shirt"});
+  else if(n===1){o.push({k:"base",n:cover?"light long sleeves":"T-shirt"});if(wearBreezy(x,p,gs()))o.push({k:"jacket",n:wearShell(p)});}
   else if(n===2)o.push({k:"base",n:"long sleeves"});
   else{
     if(n>=6)o.push(wearOwns(p,"therm")?{k:"therm",n:"thermals"}:{k:"base",n:"long sleeves"});
@@ -201,18 +209,28 @@ function wearPlan(hs,b,ahead,how){
   else if(n===2)why=say([T+". Fine in the sun, a bit fresh in the shade.",T+". Nearly T-shirt weather, but not quite for you."].slice(x.uv>=1?0:1));
   else if(mug)why=say([T+" and muggy, so sweat hangs around. Loose and breathable beats anything fitted.",T+" and sticky. Linen or light cotton will feel far better than anything synthetic."]);
   else if(n===0)why=say(dry<30?[T+" and dry, so sweat dries off quickly. Loose, light-coloured clothes keep the sun off without trapping heat."]:[T+". Keep it loose, light and pale."]);
-  else why=say(x.gusty?[T+" with a good breeze. Warm enough not to need a layer, though you’ll notice it in the shade."]:[T+". Easy weather to dress for.",T+". Nothing to think about here: wear what you like.",T+". No layers needed."]);
+  else if(wearBreezy(x,p,s))why=say([T+", but the breeze takes the warmth out of it. A light layer over your T-shirt is enough."]);
+  else why=say(x.gusty?[T+" with a good breeze. Warm enough not to need a layer, though you’ll notice it in the shade."]:[T+". Easy weather to dress for.",T+". Nothing to think about here: wear what you like.",T+". T-shirt weather."]);
   if(how==="hour"&&!opening)why=wearUp(why);
 
   // What changes while you're out
   var next=[],take=[],have=tops.map(function(o){return o.k;}),after=hs.indexOf(cold)>b,add=function(z){if(take.indexOf(z)<0)take.push(z);};
-  if(cn>n){
+  var brz=n<=1&&cn<=1&&!wearBreezy(x,p,s)?hs.filter(function(y){return wearBreezy(y,p,s);}):[],bz=brz.filter(function(y){return hs.indexOf(y)>b;})[0]||brz[0]||null;
+  if(bz)add(wearShell(p));
+  if(cn>n||bz){
     var ct=wearTops(Object.assign({},cold,{wet:false,snow:false}),cn,p,false).filter(function(o){return have.indexOf(o.k)<0&&o.k!=="base"&&o.k!=="therm"&&!(o.k==="jacket"&&have.indexOf("coat")>=0);}).map(function(o){return o.k==="jacket"&&(have.indexOf("wind")>=0||have.indexOf("wet")>=0)?{k:"mid",n:"extra warm layer"}:o;});
-    if(cn===2)ct=[{k:"mid",n:wearOwns(p,"jumper")?"light jumper":"long-sleeved layer"}];
+    if(cn===2)ct=n<=1?[{k:"jacket",n:wearShell(p)}]:[{k:"mid",n:wearOwns(p,"jumper")?"light jumper":"long-sleeved layer"}];
     ct.forEach(function(o){add(o.n);});
     var bi=hs.indexOf(cold),jump=null;
     for(i=Math.max(b,0)+1;i<hs.length;i++){var k=Math.max(b,i-3);if(hs[k].t-hs[i].t>=7&&(hs[i].w>=18||hs[i].t<hs[b].t-7)&&hs[i].h>=10&&hs[i].h<=22){jump=[hs[k],hs[i]];break;}}
-    if(jump)next.push("A cool change takes it from "+deg(jump[0].t)+" to "+deg(jump[1].t)+" by about "+at(jump[1])+", so keep "+(take.length?"the extra layer":"something warm")+" on you, not in the car.");
+    var chg=jump?"A cool change takes it from "+deg(jump[0].t)+" to "+deg(jump[1].t)+" by about "+at(jump[1]):"";
+    if(bz){
+      var lay=wearA(wearShell(p)),late=hs.indexOf(bz)>b;
+      next.push(!late?"It starts cool and breezy, at "+deg(bz.t)+" around "+at(bz)+", so begin with "+lay+" over your T-shirt."
+        :jump?chg+", and the breeze will make that feel cool, so take "+lay+" to put over your T-shirt."
+        :"It’s "+deg(bz.t)+" and breezy by "+at(bz)+", so take "+lay+" to put over your T-shirt.");
+    }else if(cn<2){if(jump)next.push(chg+", which is still warm enough without a layer.");}
+    else if(jump&&after)next.push(chg+(cold.t<jump[1].t-0.9?", then "+deg(cold.t)+" by "+at(cold):"")+(ct.length?", so take "+wearAnd(ct.map(function(o){return wearA(o.n);}))+" for later.":", so do everything up."));
     else if(after)next.push((x.t-cold.t>=2?wearPick(["It drops to "+deg(cold.t)+" by "+at(cold),"It’s down to "+deg(cold.t)+" by "+at(cold)],seed):"It gets "+(cold.w>x.w+8?"windier":"colder")+" by "+at(cold))+(ct.length?", so take "+wearAnd(ct.map(function(o){return wearA(o.n);}))+" for later.":", so do everything up."));
     else next.push("It starts cooler, at "+deg(cold.t)+" around "+at(cold)+(ct.length?", so begin with "+wearAnd(ct.map(function(o){return wearA(o.n);}))+" and shed it as the day warms.":"."));
   }else if(how!=="hour"&&hs.length>2){
@@ -230,7 +248,7 @@ function wearPlan(hs,b,ahead,how){
   if(ahead&&ahead.length&&!next.length){
     var A=ahead.reduce(function(a,c){return wearNeed(c,p,s)>wearNeed(a,p,s)?c:a;},x),R=null;
     for(i=0;i<ahead.length&&!R;i++)if(ahead[i].mm>=0.5&&ahead[i].wet)R=ahead[i];
-    var bits=[];if(wearNeed(A,p,s)>n&&x.t-A.t>=2)bits.push("it’s "+deg(A.t)+" by "+at(A));if(R&&!x.wet)bits.push("rain is due from about "+at(R));
+    var bits=[];if(wearNeed(A,p,s)>Math.max(n,1)&&x.t-A.t>=2)bits.push("it’s "+deg(A.t)+" by "+at(A));else if(n<=1&&!wearBreezy(x,p,s)){var bA=ahead.filter(function(y){return wearBreezy(y,p,s);})[0];if(bA)bits.push("it’s "+deg(bA.t)+" and breezy by "+at(bA));}if(R&&!x.wet)bits.push("rain is due from about "+at(R));
     if(bits.length)next.push("If you’re staying out, "+bits.join(" and ")+".");
   }
 
